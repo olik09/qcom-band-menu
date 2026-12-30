@@ -82,6 +82,7 @@ import dev.qcom.bandmenu.NrMode
 import dev.qcom.bandmenu.RatType
 import dev.qcom.bandmenu.SimBandFilter
 import dev.qcom.bandmenu.SimState
+import dev.qcom.bandmenu.SpeedFinder
 import dev.qcom.bandmenu.UsageMode
 import dev.qcom.bandmenu.copyForOtherSim
 import top.yukonga.miuix.kmp.basic.Card
@@ -137,6 +138,8 @@ fun BandLockScreen(
     refreshKey0: Int,
     refreshKey1: Int,
     onApply: (Int, SimState) -> Unit,
+    speedFinder: SpeedFinder,
+    earfcnOnlyLocked: Set<Int> = emptySet(),
     onReset: (Int) -> Unit,
     onDetach: () -> Unit = {},
     onAttach: () -> Unit = {},
@@ -295,6 +298,22 @@ fun BandLockScreen(
                                 if (slot == 1 && modemState?.sim2Available == false) {
                                     Sim2UnavailableNote()
                                 } else SimBandLockPage(
+                                    aggregation = {
+                                        AggregationCard(
+                                            sim = slot + 1,
+                                            simState = simState,
+                                            locks = if (slot == 0) modemState!!.sim1CellLock else modemState!!.sim2CellLock,
+                                            earfcnOnlyLock = (slot + 1) in earfcnOnlyLocked,
+                                            hardware = hardware,
+                                            bands = SimBandFilter.effectiveFilter(bandFilter, hardware, slot),
+                                            independentNr = useIndependentLock,
+                                            nrModeSettable = nrModeSettable,
+                                            finder = speedFinder,
+                                            // Mobile data runs on one SIM; the other can't be measured.
+                                            measurable = activeDataSlot == null || activeDataSlot == slot,
+                                            onApply = { onApply(slot, it) }
+                                        )
+                                    },
                                     state = slotStates[slot],
                                     simState = simState,
                                     hardware = hardware,
@@ -537,6 +556,7 @@ private fun BandLockApplyFab(onApply: () -> Unit) {
 
 @Composable
 private fun SimBandLockPage(
+    aggregation: @Composable () -> Unit,
     state: SlotBandState,
     simState: SimState?,
     hardware: HardwareBands,
@@ -649,6 +669,8 @@ private fun SimBandLockPage(
                 collapseOnSelection = false
             )
         }
+
+        if (hardware.lte.isNotEmpty()) aggregation()
 
         if (showNrMode && hardware.nr.isNotEmpty()) {
             Spacer(modifier = Modifier.height(12.dp))

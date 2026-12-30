@@ -20,7 +20,12 @@ import kotlinx.coroutines.sync.Mutex
  * state survive instead of being reset and re-initialized.
  * Cleared only when the activity really finishes.
  */
-class DaemonHolder(val daemonManager: DaemonManager, val diagClient: DiagClient, replayDir: File) : ViewModel() {
+class DaemonHolder(
+    val daemonManager: DaemonManager,
+    val diagClient: DiagClient,
+    replayDir: File,
+    context: android.content.Context
+) : ViewModel() {
     val scope: CoroutineScope get() = viewModelScope
 
     /** Serializes multi-request modem sequences (SIM select + commands). Lives
@@ -30,6 +35,9 @@ class DaemonHolder(val daemonManager: DaemonManager, val diagClient: DiagClient,
 
     /** Network page poller; here so a configuration change keeps one poller. */
     val networkMonitor = NetworkMonitor(daemonManager, diagClient, viewModelScope, ReplayRecorder(replayDir))
+
+    /** Tries the aggregation presets and measures each (Bands page). */
+    val speedFinder = SpeedFinder(context.applicationContext, daemonManager, networkMonitor, modemLock, viewModelScope)
 
     val modemState = mutableStateOf<ModemState?>(null)
     val isLoading = mutableStateOf(true)

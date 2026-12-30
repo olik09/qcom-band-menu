@@ -75,6 +75,10 @@ fun MainScreen(
     gnbBitsSim2: Int = 22,
     onGnbBitsCycle: (Int) -> Unit = {},
     onApply: (Int, dev.qcom.bandmenu.SimState) -> Unit,
+    /** Bands page: the aggregation presets' speed test. */
+    speedFinder: dev.qcom.bandmenu.SpeedFinder,
+    /** SIMs (1, 2) with an EARFCN-only lock, as far as it was read. */
+    earfcnOnlyLocked: Set<Int> = emptySet(),
     onReset: (Int) -> Unit,
     onDetach: () -> Unit,
     onAttach: () -> Unit,
@@ -224,6 +228,8 @@ fun MainScreen(
                             refreshKey0 = refreshKey0,
                             refreshKey1 = refreshKey1,
                             onApply = onApply,
+                            speedFinder = speedFinder,
+                            earfcnOnlyLocked = earfcnOnlyLocked,
                             onReset = onReset,
                             onDetach = onDetach,
                             onAttach = onAttach,

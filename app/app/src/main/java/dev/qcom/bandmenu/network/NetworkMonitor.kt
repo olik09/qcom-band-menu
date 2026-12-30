@@ -233,6 +233,11 @@ class NetworkMonitor(
         )
     }
 
+    /** One reading of [sim] for the speed finder; the page's own state is left alone. Null if it failed. */
+    suspend fun sample(sim: Int): NetworkSnapshot? = roundLock.withLock {
+        withContext(Dispatchers.IO) { readRound(sim, fresh = true, withDiag = _state.value.diagEnabled) }.getOrNull()?.snapshot
+    }
+
     private class RoundResult(val snapshot: NetworkSnapshot, val name: String?, val diagError: String?, val diagFailed: Boolean,
         val mbps: Double? = null, val ulMbps: Double? = null)
 

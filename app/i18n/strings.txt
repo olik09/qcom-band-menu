@@ -2299,3 +2299,132 @@ zh = 切换到 LTE
 de = IRAT zu LTE
 ru = Переход IRAT на LTE
 es = IRAT a LTE
+
+# ── Aggregation presets and speed finder (Bands page) ──
+
+[agg.title]
+en = Aggregation
+
+[agg.no_limits]
+en = Your settings allow every combination
+
+[agg.auto]
+en = Automatic (all bands)
+
+[agg.lte_nr]
+en = 5G + 4G together (NSA)
+
+[agg.nr]
+en = 5G aggregation only (SA)
+
+[agg.lte]
+en = 4G aggregation only
+
+[agg.current]
+en = Your current settings
+
+[agg.limit_no_lte]
+en = 4G is off, so it can't be combined
+
+[agg.limit_no_nr]
+en = 5G is off, so it can't be combined
+
+[agg.limit_sa_only]
+en = NR mode is SA: no 5G + 4G together
+
+[agg.limit_no_nsa_bands]
+en = No NR-NSA bands ticked: no 5G + 4G together
+
+[agg.limit_one_lte]
+en = Only one 4G band ticked
+
+[agg.limit_one_nr]
+en = Only one 5G band ticked
+
+[agg.limit_lte_lock]
+en = 4G cell lock on: it may hide better combinations
+
+[agg.limit_nr_lock]
+en = 5G cell lock on: it may hide better combinations
+
+[agg.total]
+en = {count} carriers, {mhz} MHz
+
+[agg.total_partial]
+en = {count} carriers, at least {mhz} MHz
+
+[finder.title]
+en = Find the fastest
+
+[finder.summary]
+en = Tests each setting with a real download
+
+[finder.wrong_sim]
+en = Only for the SIM that carries mobile data
+
+[finder.intro]
+en = Tries each setting on mobile data, then puts yours back. Data drops briefly between tests, so don't start it during a call. Cell locks stay on.
+
+[finder.url]
+en = Download address
+
+[finder.data]
+en = Data per setting
+
+[finder.data_total]
+en = Up to {total} MB in total
+
+[finder.start]
+en = Start
+
+[finder.stop]
+en = Stop
+
+[finder.close]
+en = Close
+
+[finder.use]
+en = Use fastest
+
+[finder.applying]
+en = Applying…
+
+[finder.waiting]
+en = Waiting for signal…
+
+[finder.restoring]
+en = Putting your settings back…
+
+[finder.pending]
+en = Waiting
+
+[finder.best_current]
+en = Your current settings are already the best choice here.
+
+[finder.not_offered]
+en = Not offered here, got {mode}
+
+[finder.no_service]
+en = No mobile data with this setting
+
+[finder.rejected]
+en = The modem refused this setting
+
+[finder.download_failed]
+en = Download failed: {error}
+
+[finder.bad_url]
+en = Enter an address that starts with https://
+
+[finder.data_off]
+en = Mobile data is off. Turn it on, then try again
+
+[finder.read_failed]
+en = Couldn't read the modem's settings, so nothing was changed
+
+[finder.restore_failed]
+en = Your settings could not be put back
+
+[finder.interrupted]
+en = A speed test was cut short. Tap to put your settings back
+

@@ -69,7 +69,7 @@ class MainActivity : ComponentActivity() {
     // killing and relaunching it. Stopped in DaemonHolder.onCleared().
     private val daemonHolder by lazy {
         ViewModelProvider(this, viewModelFactory {
-            initializer { DaemonHolder(DaemonManager(applicationContext), DiagClient(applicationContext), java.io.File(cacheDir, "netreplay")) }
+            initializer { DaemonHolder(DaemonManager(applicationContext), DiagClient(applicationContext), java.io.File(cacheDir, "netreplay"), applicationContext) }
         })[DaemonHolder::class.java]
     }
     private val daemonManager get() = daemonHolder.daemonManager
@@ -477,6 +477,14 @@ class MainActivity : ComponentActivity() {
                                 daemonHolder.initInFlight = false
                             }
                         }
+                    }
+                }
+
+                // The speed finder leaves the modem as it found it: show what it read back.
+                LaunchedEffect(Unit) {
+                    daemonHolder.speedFinder.restored.collect { (sim, state) ->
+                        modemState = if (sim == 1) modemState?.copy(sim1 = state) else modemState?.copy(sim2 = state)
+                        if (sim == 1) refreshKey0++ else refreshKey1++
                     }
                 }
 
@@ -1167,50 +1175,8 @@ class MainActivity : ComponentActivity() {
 
                                         val hasNrHardware = hw != null && hw.nr.isNotEmpty()
                                         val useIndependentLock = nrIndependentSupported == true
-                                        // The NR mode only when it changes, so a modem that
-                                        // can't set it (the X55) doesn't fail every Apply.
-                                        val modeCmd = if (hasNrHardware && nrModeSettable &&
-                                            validatedState.nrMode != NrMode.UNKNOWN &&
-                                            validatedState.nrMode != simResp.simState?.nrMode
-                                        ) JsonRequestBuilder.modeSet(validatedState.nrMode) else null
-                                        // The RAT only when it changes, and before the bands: on some
-                                        // phones (Galaxy S25 Edge) a RAT write resets the band
-                                        // preferences to all bands, so the band writes must follow it.
-                                        // Every other write is also sent only when it differs from
-                                        // the modem's state, so changing the NR bands doesn't
-                                        // rewrite the LTE or WCDMA masks. A modem state that can't
-                                        // be read (no RAT) counts as "all changed", and so does a
-                                        // RAT write, since it can reset the bands.
-                                        val current = simResp.simState?.takeIf { it.ratMask.isNotEmpty() }
-                                        val currentRats = current?.ratMask
-                                        val ratCmd = if (validatedState.ratMask != currentRats)
-                                            JsonRequestBuilder.ratSet(validatedState.ratMask) else null
-                                        val sendAll = current == null || ratCmd != null
-                                        val commands = buildList {
-                                            ratCmd?.let { add(it) }
-                                            if (sendAll || validatedState.gsmBands != current!!.gsmBands)
-                                                add(JsonRequestBuilder.gsmSet(validatedState.gsmBands))
-                                            if (sendAll || validatedState.wcdmaBands != current!!.wcdmaBands)
-                                                add(JsonRequestBuilder.wcdmaSet(validatedState.wcdmaBands))
-                                            if (sendAll || validatedState.lteBands != current!!.lteBands)
-                                                add(JsonRequestBuilder.lteSet(validatedState.lteBands))
-                                            if (hasNrHardware) {
-                                                if (useIndependentLock) {
-                                                    if (sendAll || validatedState.nrNsaBands != current!!.nrNsaBands)
-                                                        add(JsonRequestBuilder.nrNsaSet(validatedState.nrNsaBands))
-                                                    if (sendAll || validatedState.nrSaBands != current!!.nrSaBands)
-                                                        add(JsonRequestBuilder.nrSaSet(validatedState.nrSaBands))
-                                                } else if (sendAll || validatedState.nrNsaBands != current!!.nrNsaBands) {
-                                                    add(JsonRequestBuilder.nrSet(validatedState.nrNsaBands))
-                                                }
-                                                modeCmd?.let { add(it) }
-                                            }
-                                            if (validatedState.usageMode != UsageMode.UNKNOWN &&
-                                                (current == null || validatedState.usageMode != current.usageMode)
-                                            ) {
-                                                add(JsonRequestBuilder.usagePrefSet(validatedState.usageMode))
-                                            }
-                                        }
+                                        val modeCmd = nrModeCommand(validatedState, simResp.simState, hasNrHardware, nrModeSettable)
+                                        val commands = bandCommands(validatedState, simResp.simState, hasNrHardware, useIndependentLock, modeCmd)
 
                                         // C2: Check every response's ok field, collect first error
                                         var lastResp: DaemonResponse = simResp
@@ -1268,6 +1234,8 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     },
+                    speedFinder = daemonHolder.speedFinder,
+                    earfcnOnlyLocked = earfcnOnlyLocks.keys,
                     onReset = reset@{ slot ->
                         if (sim2Unavailable(slot + 1)) return@reset
                         scope.launch {

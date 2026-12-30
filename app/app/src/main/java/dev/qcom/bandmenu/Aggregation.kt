@@ -1,0 +1,198 @@
+package dev.qcom.bandmenu
+
+import dev.qcom.bandmenu.network.Carrier
+import dev.qcom.bandmenu.network.NetworkSnapshot
+import dev.qcom.bandmenu.network.Rat
+import dev.qcom.bandmenu.network.ServiceMode
+import org.json.JSONArray
+import org.json.JSONObject
+
+/*
+ * Carrier aggregation helpers for the Bands page. The network decides which
+ * carriers it adds; a phone can only allow or forbid them. So a preset opens
+ * everything one kind of aggregation needs, [aggregationLimits] names the
+ * settings that would prevent it, and the speed finder (SpeedFinder.kt)
+ * measures which preset is fastest here. Pure and device-free.
+ */
+
+/** What to open the modem up for. */
+enum class AggregationPreset {
+    /** Every band, SA and NSA: the network picks. */
+    AUTO,
+    /** EN-DC: an LTE anchor with its SCells, plus an NR leg with its own. */
+    LTE_NR,
+    /** Standalone NR with NR CA. */
+    NR,
+    /** LTE CA without NR. */
+    LTE
+}
+
+/**
+ * The state [preset] applies on top of [current], from the [bands] the page
+ * shows. GSM and WCDMA stay as they are, and no preset takes LTE away:
+ * without it, calls fail wherever the operator has no voice over NR.
+ * With one NR mask for SA and NSA ([independentNr] false) both lists are set.
+ */
+fun presetState(preset: AggregationPreset, current: SimState, bands: SimBandFilter, independentNr: Boolean): SimState {
+    val rats = (if (preset == AggregationPreset.LTE) current.ratMask - RatType.NR else current.ratMask + RatType.NR) + RatType.LTE
+    val base = current.copy(ratMask = rats, lteBands = bands.lte)
+    val nsa = if (independentNr) bands.nrNsa else bands.nrNsa + bands.nrSa
+    val sa = if (independentNr) bands.nrSa else nsa
+    val oneMask = !independentNr
+    return when (preset) {
+        AggregationPreset.AUTO -> base.copy(nrMode = NrMode.BOTH, nrNsaBands = nsa, nrSaBands = sa)
+        AggregationPreset.LTE_NR -> base.copy(nrMode = NrMode.NSA, nrNsaBands = nsa, nrSaBands = if (oneMask) sa else base.nrSaBands)
+        AggregationPreset.NR -> base.copy(nrMode = NrMode.SA, nrSaBands = sa, nrNsaBands = if (oneMask) nsa else base.nrNsaBands)
+        AggregationPreset.LTE -> base
+    }
+}
+
+/** The presets this modem can do: the NR ones need NR hardware. */
+fun availablePresets(hardware: HardwareBands): List<AggregationPreset> =
+    if (hardware.nr.isEmpty()) listOf(AggregationPreset.AUTO, AggregationPreset.LTE)
+    else AggregationPreset.entries
+
+/** A setting that keeps the modem from aggregating all it could. */
+enum class AggregationLimit { NO_LTE, NO_NR, SA_ONLY, NO_NSA_BANDS, ONE_LTE_BAND, ONE_NR_BAND, LTE_CELL_LOCK, NR_CELL_LOCK }
+
+/** What in [state] and the cell locks holds aggregation back, most limiting first. */
+fun aggregationLimits(
+    state: SimState,
+    locks: CellLockState,
+    hardware: HardwareBands,
+    earfcnOnlyLock: Boolean = false
+): List<AggregationLimit> = buildList {
+    // An unread state (no RAT at all) says nothing.
+    if (state.ratMask.isEmpty()) return@buildList
+    val lte = RatType.LTE in state.ratMask && state.lteBands.isNotEmpty()
+    val nrBands = when (state.nrMode) {
+        NrMode.SA -> state.nrSaBands
+        NrMode.NSA -> state.nrNsaBands
+        else -> state.nrSaBands + state.nrNsaBands
+    }
+    val nr = RatType.NR in state.ratMask && nrBands.isNotEmpty()
+    if (!lte) add(AggregationLimit.NO_LTE)
+    if (hardware.nr.isNotEmpty()) {
+        if (!nr) add(AggregationLimit.NO_NR)
+        else if (state.nrMode == NrMode.SA) add(AggregationLimit.SA_ONLY)
+        else if (state.nrNsaBands.isEmpty()) add(AggregationLimit.NO_NSA_BANDS)
+        if (nr && nrBands.size == 1) add(AggregationLimit.ONE_NR_BAND)
+    }
+    if (lte && state.lteBands.size == 1) add(AggregationLimit.ONE_LTE_BAND)
+    if (locks.nr.valid && locks.nr.type != "none") add(AggregationLimit.NR_CELL_LOCK)
+    if (earfcnOnlyLock || (locks.lte.valid && locks.lte.locks.isNotEmpty())) add(AggregationLimit.LTE_CELL_LOCK)
+}
+
+/** The carriers in use, e.g. 3 carriers, 135 MHz, "B3 + B1 + n78". */
+data class Aggregate(
+    val carriers: Int,
+    /** Sum of the known downlink bandwidths. */
+    val mhz: Double,
+    /** False when a carrier's bandwidth isn't known (NR SCells without DIAG). */
+    val complete: Boolean,
+    val bands: String
+)
+
+/**
+ * What [s] has aggregated, or null without LTE or NR service. An LTE SCell
+ * that is configured but not activated carries no data, so it isn't counted.
+ */
+fun aggregateOf(s: NetworkSnapshot): Aggregate? {
+    val all: List<Pair<String?, Double?>> = when (s.mode) {
+        ServiceMode.LTE -> s.carrierGroups.firstOrNull()?.carriers.orEmpty().filter(::inUse).map { it.band to it.bandwidthMhz }
+        ServiceMode.NR_NSA -> s.endc?.carriers.orEmpty().filter(::inUse).map { it.band to it.bandwidthMhz }
+        ServiceMode.NR_SA -> {
+            val group = s.carrierGroups.firstOrNull()
+            val listed = group?.carriers.orEmpty().map { (it.band ?: it.role) to it.bandwidthMhz }
+            // Without DIAG the group lists only the SCells; the PCell is in its card.
+            if (group?.nrTable == true) listed else {
+                val card = s.cells.firstOrNull { it.rat == Rat.NR }
+                fun field(label: String) = card?.fields?.firstOrNull { it.label == label }?.value?.takeIf { it != "–" }
+                // "100 MHz", or "70(50) MHz" with a narrower active BWP.
+                val mhz = field("Bandwidth")?.substringBefore(' ')?.substringBefore('(')?.toDoubleOrNull()
+                (if (card != null) listOf(field("Band") to mhz) else emptyList()) + listed
+            }
+        }
+        else -> emptyList()
+    }
+    if (all.isEmpty()) return null
+    return Aggregate(
+        carriers = all.size,
+        mhz = all.sumOf { it.second ?: 0.0 },
+        complete = all.all { it.second != null },
+        bands = all.joinToString(" + ") { (band, _) -> band?.takeIf { it != "–" } ?: "?" }
+    )
+}
+
+private fun inUse(c: Carrier) = c.state != "Configured"
+
+/**
+ * The daemon commands that take the modem from [current] to [target], in the
+ * order they must be sent. Used by the Bands page's Apply and by the finder.
+ *
+ * The RAT goes first: on some phones (Galaxy S25 Edge) a RAT write resets the
+ * band preferences to all bands, so the band writes must follow it. Every
+ * write is sent only when it differs from the modem's state, so changing the
+ * NR bands doesn't rewrite the LTE or WCDMA masks. A modem state that can't be
+ * read (null or no RAT) counts as "all changed", and so does a RAT write.
+ */
+fun bandCommands(
+    target: SimState,
+    current: SimState?,
+    hasNrHardware: Boolean,
+    independentNr: Boolean,
+    /** From [nrModeCommand]; separate so the caller can tell its rejection apart. */
+    modeCommand: JSONObject?
+): List<JSONObject> = buildList {
+    val now = current?.takeIf { it.ratMask.isNotEmpty() }
+    val ratChanged = target.ratMask != now?.ratMask
+    if (ratChanged) add(JsonRequestBuilder.ratSet(target.ratMask))
+    // Null = send every mask.
+    val was = now.takeIf { !ratChanged }
+    if (target.gsmBands != was?.gsmBands) add(JsonRequestBuilder.gsmSet(target.gsmBands))
+    if (target.wcdmaBands != was?.wcdmaBands) add(JsonRequestBuilder.wcdmaSet(target.wcdmaBands))
+    if (target.lteBands != was?.lteBands) add(JsonRequestBuilder.lteSet(target.lteBands))
+    if (hasNrHardware) {
+        if (independentNr) {
+            if (target.nrNsaBands != was?.nrNsaBands) add(JsonRequestBuilder.nrNsaSet(target.nrNsaBands))
+            if (target.nrSaBands != was?.nrSaBands) add(JsonRequestBuilder.nrSaSet(target.nrSaBands))
+        } else if (target.nrNsaBands != was?.nrNsaBands) {
+            add(JsonRequestBuilder.nrSet(target.nrNsaBands))
+        }
+        modeCommand?.let { add(it) }
+    }
+    if (target.usageMode != UsageMode.UNKNOWN && target.usageMode != now?.usageMode)
+        add(JsonRequestBuilder.usagePrefSet(target.usageMode))
+}
+
+/** The NR mode only when it changes, so a modem that can't set it (the X55)
+ *  doesn't fail every Apply. */
+fun nrModeCommand(target: SimState, current: SimState?, hasNrHardware: Boolean, settable: Boolean): JSONObject? =
+    if (hasNrHardware && settable && target.nrMode != NrMode.UNKNOWN && target.nrMode != current?.nrMode)
+        JsonRequestBuilder.modeSet(target.nrMode) else null
+
+/** [SimState] as text, so a finder run that was cut short can be undone later. */
+object SimStateCodec {
+    fun encode(s: SimState): String = JSONObject()
+        .put("rat", JSONArray(s.ratMask.map { it.name }))
+        .put("gsm", JSONArray(s.gsmBands.sorted()))
+        .put("wcdma", JSONArray(s.wcdmaBands.sorted()))
+        .put("lte", JSONArray(s.lteBands.sorted()))
+        .put("nsa", JSONArray(s.nrNsaBands.sorted()))
+        .put("sa", JSONArray(s.nrSaBands.sorted()))
+        .put("mode", s.nrMode.name)
+        .put("usage", s.usageMode.name)
+        .toString()
+
+    fun decode(text: String): SimState? = runCatching {
+        val o = JSONObject(text)
+        fun ints(k: String) = o.getJSONArray(k).let { a -> (0 until a.length()).map(a::getInt).toSet() }
+        SimState(
+            ratMask = o.getJSONArray("rat").let { a -> (0 until a.length()).map { RatType.valueOf(a.getString(it)) }.toSet() },
+            gsmBands = ints("gsm"), wcdmaBands = ints("wcdma"), lteBands = ints("lte"),
+            nrNsaBands = ints("nsa"), nrSaBands = ints("sa"),
+            nrMode = NrMode.valueOf(o.getString("mode")),
+            usageMode = UsageMode.valueOf(o.getString("usage"))
+        )
+    }.getOrNull()?.takeIf { it.ratMask.isNotEmpty() }
+}

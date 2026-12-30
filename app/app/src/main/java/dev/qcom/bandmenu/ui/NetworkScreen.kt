@@ -846,6 +846,14 @@ private fun NetworkContent(
     // NSA: one ENDC table unless the menu separates LTE and NR. LTE CA and
     // combined ENDC share one key so the table keeps its place when NSA comes and goes.
     val groups = snap.endc?.takeIf { !endcSeparate }?.let(::listOf) ?: snap.carrierGroups
+    // What the tables add up to, once there is something to add up.
+    remember(snap) { dev.qcom.bandmenu.aggregateOf(snap) }?.takeIf { it.carriers > 1 }?.let { a ->
+        Text(
+            aggregateText(a) + "  \u00B7  " + a.bands,
+            style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+        )
+    }
     // With the serving cell hidden, the tables go without their headings too.
     groups.forEach { g ->
         val groupKey = if (g.title == "NR aggregation") "${p}nr" else "${p}lte"

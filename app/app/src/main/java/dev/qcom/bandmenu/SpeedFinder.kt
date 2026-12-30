@@ -1,0 +1,435 @@
+package dev.qcom.bandmenu
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.telephony.TelephonyManager
+import dev.qcom.bandmenu.network.NetworkMonitor
+import dev.qcom.bandmenu.network.ServiceMode
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.random.Random
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/**
+ * Applies each aggregation preset in turn, measures a download over mobile
+ * data and notes which carriers were in use, then puts the modem back as it
+ * was. The first test is the user's own settings, so the others have something
+ * to beat. Cell and PLMN locks are left alone throughout.
+ *
+ * The original settings are saved before the first change and cleared once they
+ * are back, so a run the system kills can still be undone ([interrupted]).
+ */
+class SpeedFinder(
+    context: Context,
+    private val daemon: DaemonManager,
+    private val monitor: NetworkMonitor,
+    private val modemLock: Mutex,
+    private val scope: CoroutineScope
+) {
+    enum class Stage { IDLE, APPLYING, WAITING, MEASURING, RESTORING, DONE }
+
+    enum class Failure { REJECTED, NO_SERVICE, DOWNLOAD }
+
+    data class Result(
+        /** Null = the settings the user had. */
+        val preset: AggregationPreset?,
+        val mbps: Double? = null,
+        val aggregate: Aggregate? = null,
+        /** The mode the phone was in, e.g. "NR NSA". */
+        val mode: ServiceMode? = null,
+        /** False when the network didn't give what the preset is for. */
+        val reached: Boolean = true,
+        val failure: Failure? = null,
+        val detail: String? = null
+    )
+
+    enum class RunError { DATA_OFF, READ_FAILED, RESTORE_FAILED }
+
+    data class State(
+        val sim: Int = 1,
+        val stage: Stage = Stage.IDLE,
+        val plan: List<AggregationPreset?> = emptyList(),
+        val results: List<Result> = emptyList(),
+        val liveMbps: Double = 0.0,
+        val error: RunError? = null
+    ) {
+        val running get() = stage != Stage.IDLE && stage != Stage.DONE
+    }
+
+    class Request(
+        val sim: Int, val hardware: HardwareBands, val bands: SimBandFilter,
+        val independentNr: Boolean, val nrModeSettable: Boolean,
+        val url: String, val megabytes: Int
+    )
+
+    private val cm = context.getSystemService(ConnectivityManager::class.java)
+    private val telephony = context.getSystemService(TelephonyManager::class.java)
+    private val prefs = context.getSharedPreferences("speed_finder", Context.MODE_PRIVATE)
+
+    private val _state = MutableStateFlow(State())
+    val state: StateFlow<State> = _state
+    private val _restored = MutableSharedFlow<Pair<Int, SimState>>(extraBufferCapacity = 4)
+    /** SIM and settings as read back after a run put them back. */
+    val restored: SharedFlow<Pair<Int, SimState>> = _restored
+    private val _interrupted = MutableStateFlow((1..2).filter { prefs.contains(key(it)) }.toSet())
+    /** SIMs whose settings an earlier run never got to put back. */
+    val interrupted: StateFlow<Set<Int>> = _interrupted
+
+    private var job: Job? = null
+    private val open = ConcurrentHashMap.newKeySet<HttpURLConnection>()
+
+    var url: String
+        get() = prefs.getString("url", null) ?: DEFAULT_URL
+        set(v) = prefs.edit().putString("url", v).apply()
+
+    fun start(r: Request) {
+        if (job?.isActive == true || r.sim in _interrupted.value) return
+        val plan = listOf<AggregationPreset?>(null) + availablePresets(r.hardware)
+        _state.value = State(sim = r.sim, stage = Stage.APPLYING, plan = plan)
+        job = scope.launch {
+            try {
+                // Held for the whole run: nothing else may move the modem between tests.
+                modemLock.withLock { run(r, plan) }
+            } finally {
+                _state.update { it.copy(stage = Stage.DONE, liveMbps = 0.0) }
+            }
+        }
+    }
+
+    /** Ends the run; the original settings are still put back. */
+    fun stop() {
+        job?.cancel()
+        scope.launch { closeAll() }
+    }
+
+    /** Back to the setup page. */
+    fun clear() { if (!_state.value.running) _state.value = State() }
+
+    /** Puts back what an interrupted run left behind. */
+    fun restoreInterrupted(sim: Int, hardware: HardwareBands, independentNr: Boolean, nrModeSettable: Boolean) {
+        if (job?.isActive == true) return
+        val saved = prefs.getString(key(sim), null)?.let(SimStateCodec::decode)
+        if (saved == null) { forget(sim); return }
+        job = scope.launch {
+            modemLock.withLock { restore(sim, saved, hardware, independentNr, nrModeSettable) }
+        }
+    }
+
+    private suspend fun run(r: Request, plan: List<AggregationPreset?>) {
+        if (!dataEnabled()) {
+            _state.update { it.copy(error = RunError.DATA_OFF) }
+            return
+        }
+        val original = withContext(Dispatchers.IO) { runCatching { bind(r.sim) }.getOrNull() }
+            ?.takeIf { it.ratMask.isNotEmpty() }
+        if (original == null) {
+            _state.update { it.copy(error = RunError.READ_FAILED) }
+            return
+        }
+        // commit(), not apply(): it must be on disk before the modem changes.
+        withContext(Dispatchers.IO) { prefs.edit().putString(key(r.sim), SimStateCodec.encode(original)).commit() }
+        val cellular = Cellular().also { it.start() }
+        try {
+            for (preset in plan) {
+                val result = test(r, preset, original, cellular)
+                AppLog.i(TAG, "SIM ${r.sim} ${preset ?: "current"}: $result")
+                _state.update { it.copy(results = it.results + result, liveMbps = 0.0) }
+            }
+        } finally {
+            cellular.stop()
+            closeAll()
+            withContext(NonCancellable) {
+                _state.update { it.copy(stage = Stage.RESTORING, liveMbps = 0.0) }
+                restore(r.sim, original, r.hardware, r.independentNr, r.nrModeSettable)
+            }
+        }
+    }
+
+    private suspend fun test(r: Request, preset: AggregationPreset?, original: SimState, cellular: Cellular): Result {
+        stage(Stage.APPLYING)
+        if (preset != null) {
+            val target = presetState(preset, original, r.bands, r.independentNr)
+            val error = apply(r.sim, target, r.hardware, r.independentNr, r.nrModeSettable)
+            if (error != null) return Result(preset, failure = Failure.REJECTED, detail = error)
+        }
+        stage(Stage.WAITING)
+        if (!waitForData(r.sim, preset, cellular, settle = preset != null))
+            return Result(preset, failure = Failure.NO_SERVICE)
+        stage(Stage.MEASURING)
+        return measure(r, preset, cellular)
+    }
+
+    /**
+     * Waits for LTE or NR service with mobile data up. The preset's own mode
+     * gets a little longer, except the NR leg of NSA: that comes with traffic.
+     */
+    private suspend fun waitForData(sim: Int, preset: AggregationPreset?, cellular: Cellular, settle: Boolean): Boolean {
+        // The old registration still reads as service right after the write.
+        if (settle) delay(SETTLE_MS)
+        val t0 = System.nanoTime()
+        while (elapsedMs(t0) < SERVICE_TIMEOUT_MS) {
+            val mode = monitor.sample(sim)?.mode
+            val up = mode in DATA_MODES && cellular.network != null
+            val wanted = when (preset) {
+                AggregationPreset.NR -> mode == ServiceMode.NR_SA
+                AggregationPreset.LTE_NR -> mode == ServiceMode.LTE || mode == ServiceMode.NR_NSA
+                AggregationPreset.LTE -> mode == ServiceMode.LTE
+                else -> true
+            }
+            if (up && (wanted || elapsedMs(t0) > PREFERRED_MODE_MS)) return true
+            delay(500)
+        }
+        return false
+    }
+
+    private suspend fun measure(r: Request, preset: AggregationPreset?, cellular: Cellular): Result = coroutineScope {
+        val limit = r.megabytes * 1_000_000L
+        val bytes = AtomicLong()
+        val lastError = arrayOfNulls<String>(1)
+        val workers = List(STREAMS) { launch(Dispatchers.IO) { stream(r.url, cellular, bytes, limit) { lastError[0] = it } } }
+        // The carriers under load: idle, the network drops the secondary ones.
+        var best: Pair<ServiceMode, Aggregate?>? = null
+        val watcher = launch {
+            while (isActive) {
+                monitor.sample(r.sim)?.takeIf { it.mode in DATA_MODES }?.let { s ->
+                    val now = s.mode to aggregateOf(s)
+                    if (best == null || rank(now) > rank(best!!)) best = now
+                }
+                delay(300)
+            }
+        }
+        val t0 = System.nanoTime()
+        val samples = mutableListOf(0L to 0L)
+        while (elapsedMs(t0) < MEASURE_MS && bytes.get() < limit) {
+            delay(200)
+            samples += (System.nanoTime() - t0) to bytes.get()
+            _state.update { it.copy(liveMbps = rateMbps(samples.takeLast(6))) }
+        }
+        workers.forEach { it.cancel() }
+        // A blocked read doesn't see the cancel; closing the socket ends it.
+        closeAll()
+        // A fast link can reach the limit before the watcher's first reading.
+        if (best == null) delay(700)
+        watcher.cancel()
+        val mode = best?.first
+        val reached = when (preset) {
+            AggregationPreset.LTE_NR -> mode == ServiceMode.NR_NSA
+            AggregationPreset.NR -> mode == ServiceMode.NR_SA
+            AggregationPreset.LTE -> mode == ServiceMode.LTE
+            else -> true
+        }
+        if (bytes.get() == 0L) Result(preset, mode = mode, reached = reached, failure = Failure.DOWNLOAD, detail = lastError[0] ?: "timeout")
+        else Result(preset, steadyMbps(samples), best?.second, mode, reached)
+    }
+
+    private fun rank(v: Pair<ServiceMode, Aggregate?>) =
+        // The NR leg first (an NSA round before it is added reads as LTE), then width.
+        (if (v.first == ServiceMode.LTE) 0.0 else 1e6) + (v.second?.let { it.carriers * 1e3 + it.mhz } ?: 0.0)
+
+    /** One download stream: request after request until cancelled or [limit] is reached in all. */
+    private suspend fun stream(url: String, cellular: Cellular, bytes: AtomicLong, limit: Long, onError: (String) -> Unit) {
+        val buf = ByteArray(64 * 1024)
+        while (currentCoroutineContext().isActive && bytes.get() < limit) {
+            var conn: HttpURLConnection? = null
+            try {
+                val sep = if ('?' in url) '&' else '?'
+                val target = URL("$url${sep}run=${System.nanoTime()}_${Random.nextInt(32768)}")
+                // Bound to mobile data, or a phone on Wi-Fi would measure the Wi-Fi.
+                val network = cellular.network ?: throw IOException("no mobile data")
+                conn = network.openConnection(target) as HttpURLConnection
+                open.add(conn)
+                conn.connectTimeout = 5000
+                conn.readTimeout = 5000
+                conn.setRequestProperty("Accept-Encoding", "identity")
+                val code = conn.responseCode
+                if (code !in 200..299) throw IOException("HTTP $code")
+                conn.inputStream.use { input ->
+                    while (currentCoroutineContext().isActive && bytes.get() < limit) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        bytes.addAndGet(n.toLong())
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!currentCoroutineContext().isActive) return
+                onError(e.message?.take(60) ?: e.javaClass.simpleName)
+                delay(500)
+            } finally {
+                conn?.let { open.remove(it); runCatching { it.disconnect() } }
+            }
+        }
+    }
+
+    // ── Modem ────────────────────────────────────────────────────────────
+
+    /** Selects [sim] and returns its settings. Blocking. */
+    private fun bind(sim: Int): SimState? {
+        val resp = JsonStateParser.parseResponse(daemon.simSet(sim))
+        if (!resp.ok) throw IOException(resp.error?.message ?: "SIM $sim")
+        return resp.simState
+    }
+
+    /** Null when the modem took everything, else what it said. */
+    private suspend fun apply(sim: Int, state: SimState, hw: HardwareBands, independentNr: Boolean, modeSettable: Boolean): String? =
+        withContext(Dispatchers.IO) {
+            try {
+                val target = BandValidator.validateSimState(state, hw)
+                val current = bind(sim)
+                val hasNr = hw.nr.isNotEmpty()
+                // The mode is part of what's tested, so a modem that can't set it fails the test.
+                if (hasNr && !modeSettable && target.nrMode != current?.nrMode) return@withContext "NR mode"
+                val mode = nrModeCommand(target, current, hasNr, modeSettable)
+                var error: String? = null
+                for (cmd in bandCommands(target, current, hasNr, independentNr, mode)) {
+                    val resp = JsonStateParser.parseResponse(daemon.sendRequest(cmd))
+                    if (!resp.ok && error == null) error = resp.error?.message ?: cmd.optString("cmd")
+                }
+                delay(200)
+                error
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.e(TAG, "apply failed", e)
+                e.message ?: e.javaClass.simpleName
+            }
+        }
+
+    private suspend fun restore(sim: Int, original: SimState, hw: HardwareBands, independentNr: Boolean, modeSettable: Boolean) {
+        repeat(3) { attempt ->
+            val error = apply(sim, original, hw, independentNr, modeSettable)
+            val now = withContext(Dispatchers.IO) { runCatching { bind(sim) }.getOrNull() }
+            if (error == null && now != null && sameSettings(BandValidator.validateSimState(now, hw), BandValidator.validateSimState(original, hw), independentNr)) {
+                forget(sim)
+                _restored.tryEmit(sim to now)
+                AppLog.i(TAG, "SIM $sim: settings put back")
+                return
+            }
+            AppLog.w(TAG, "SIM $sim: restore attempt ${attempt + 1} failed ($error)")
+            now?.let { _restored.tryEmit(sim to it) }
+            delay(1000)
+        }
+        // Kept on disk, so the Bands page can offer it again.
+        _interrupted.update { it + sim }
+        _state.update { it.copy(error = RunError.RESTORE_FAILED) }
+    }
+
+    private fun forget(sim: Int) {
+        prefs.edit().remove(key(sim)).apply()
+        _interrupted.update { it - sim }
+    }
+
+    /** The mobile data switch; true when it can't be read. */
+    private fun dataEnabled(): Boolean = runCatching { telephony.isDataEnabled }.getOrDefault(true)
+
+    private fun stage(s: Stage) = _state.update { it.copy(stage = s) }
+
+    /** Off the main thread: closing a TLS socket writes to it, which Android refuses there. */
+    private suspend fun closeAll() = withContext(NonCancellable + Dispatchers.IO) {
+        open.forEach { runCatching { it.disconnect() } }
+        open.clear()
+    }
+
+    /** Follows the mobile data network, which goes away and comes back as settings change. */
+    private inner class Cellular : ConnectivityManager.NetworkCallback() {
+        @Volatile var network: Network? = null
+            private set
+
+        fun start() = cm.requestNetwork(
+            NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR).build(), this
+        )
+
+        fun stop() { runCatching { cm.unregisterNetworkCallback(this) } }
+
+        override fun onAvailable(n: Network) { network = n }
+        override fun onLost(n: Network) { if (network == n) network = null }
+    }
+
+    companion object {
+        private const val TAG = "SpeedFinder"
+        /** The user can change it. 25 MB a request: this server refuses 100 MB ones. */
+        const val DEFAULT_URL = "https://speed.cloudflare.com/__down?bytes=25000000"
+        val DATA_CHOICES_MB = listOf(100, 300, 1000)
+        private const val STREAMS = 6
+        private const val SETTLE_MS = 4_000L
+        private const val SERVICE_TIMEOUT_MS = 45_000L
+        private const val PREFERRED_MODE_MS = 20_000L
+        private const val MEASURE_MS = 12_000L
+        private val DATA_MODES = setOf(ServiceMode.LTE, ServiceMode.NR_NSA, ServiceMode.NR_SA)
+
+        private fun key(sim: Int) = "original_sim$sim"
+        private fun elapsedMs(t0: Long) = (System.nanoTime() - t0) / 1_000_000
+    }
+}
+
+/** Do two readings hold the same settings? One NR mask ([independentNr] false) is compared once. */
+internal fun sameSettings(a: SimState, b: SimState, independentNr: Boolean): Boolean =
+    a.ratMask == b.ratMask && a.gsmBands == b.gsmBands && a.wcdmaBands == b.wcdmaBands && a.lteBands == b.lteBands &&
+        a.nrNsaBands == b.nrNsaBands && (!independentNr || a.nrSaBands == b.nrSaBands) &&
+        (a.nrMode == b.nrMode || a.nrMode == NrMode.UNKNOWN || b.nrMode == NrMode.UNKNOWN)
+
+/** Mbps from the first to the last of [samples] (nanoseconds, cumulative bytes). */
+internal fun rateMbps(samples: List<Pair<Long, Long>>): Double {
+    if (samples.size < 2) return 0.0
+    val (t0, b0) = samples.first()
+    val (t1, b1) = samples.last()
+    return if (t1 <= t0) 0.0 else (b1 - b0) * 8_000.0 / (t1 - t0)
+}
+
+/**
+ * The speed once the download is up to pace: the best stretch of about two
+ * seconds, so the slow start and the moment a carrier joins don't count
+ * against a setting. A run shorter than that is measured whole.
+ */
+internal fun steadyMbps(samples: List<Pair<Long, Long>>, windowNanos: Long = 2_000_000_000L): Double {
+    if (samples.size < 2) return 0.0
+    if (samples.last().first - samples.first().first <= windowNanos) return rateMbps(samples)
+    var best = 0.0
+    var start = 0
+    for (end in samples.indices) {
+        while (start + 1 < end && samples[end].first - samples[start + 1].first >= windowNanos) start++
+        if (samples[end].first - samples[start].first >= windowNanos)
+            best = maxOf(best, rateMbps(listOf(samples[start], samples[end])))
+    }
+    return best
+}
+
+/**
+ * The result to recommend. Within 10% speeds are the same for one short test,
+ * so there the more flexible setting wins: what the user has, then automatic.
+ * A preset the network didn't provide is never recommended.
+ */
+fun bestResult(results: List<SpeedFinder.Result>): SpeedFinder.Result? {
+    val usable = results.filter { it.mbps != null && it.reached }
+    val top = usable.maxOfOrNull { it.mbps!! } ?: return null
+    val close = usable.filter { it.mbps!! >= top * 0.9 }
+    return close.firstOrNull { it.preset == null }
+        ?: close.firstOrNull { it.preset == AggregationPreset.AUTO }
+        ?: close.maxBy { it.mbps!! }
+}
