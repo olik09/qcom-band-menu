@@ -1,9 +1,6 @@
 package dev.qcom.bandmenu.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,9 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
@@ -42,10 +37,13 @@ import dev.qcom.bandmenu.Aggregate
 import dev.qcom.bandmenu.AggregationLimit
 import dev.qcom.bandmenu.AggregationPreset
 import dev.qcom.bandmenu.CellLockState
+import dev.qcom.bandmenu.ComboFinder
 import dev.qcom.bandmenu.HardwareBands
+import dev.qcom.bandmenu.ModemTraits
 import dev.qcom.bandmenu.R
 import dev.qcom.bandmenu.SimBandFilter
 import dev.qcom.bandmenu.SimState
+import dev.qcom.bandmenu.SpeedEngine
 import dev.qcom.bandmenu.SpeedFinder
 import dev.qcom.bandmenu.SpeedFinder.Failure
 import dev.qcom.bandmenu.SpeedFinder.Stage
@@ -115,6 +113,8 @@ internal fun AggregationCard(
     independentNr: Boolean,
     nrModeSettable: Boolean,
     finder: SpeedFinder,
+    combos: ComboFinder,
+    engine: SpeedEngine,
     measurable: Boolean,
     onApply: (SimState) -> Unit,
     /** Every SIM and every lock, not only this page's. */
@@ -122,9 +122,11 @@ internal fun AggregationCard(
     restoringStock: Boolean
 ) {
     val haptic = LocalHapticFeedback.current
-    val interrupted by finder.interrupted.collectAsState()
+    val interrupted by engine.interrupted.collectAsState()
     // Saveable: a theme change recreates the activity, and a run must stay in view.
     var showFinder by rememberSaveable { mutableStateOf(false) }
+    var showCombos by rememberSaveable { mutableStateOf(false) }
+    val modem = remember(hardware, independentNr, nrModeSettable) { ModemTraits(hardware, independentNr, nrModeSettable) }
     var confirmStock by remember { mutableStateOf(false) }
     val finderState by finder.state.collectAsState()
     val limits = remember(simState, locks, hardware, earfcnOnlyLock) { aggregationLimits(simState, locks, hardware, earfcnOnlyLock) }
@@ -153,7 +155,7 @@ internal fun AggregationCard(
             ArrowPreference(
                 title = stringResource(R.string.finder_title),
                 summary = stringResource(R.string.finder_interrupted),
-                onClick = { finder.restoreInterrupted(sim, hardware, independentNr, nrModeSettable) }
+                onClick = { finder.restoreInterrupted(sim, modem) }
             )
         } else {
             ArrowPreference(
@@ -164,6 +166,15 @@ internal fun AggregationCard(
                 onClick = {
                     if (finderState.sim != sim || finderState.results.isEmpty()) finder.clear()
                     showFinder = true
+                }
+            )
+            ArrowPreference(
+                title = stringResource(R.string.combo_title),
+                summary = stringResource(if (measurable) R.string.combo_summary else R.string.finder_wrong_sim),
+                enabled = measurable,
+                onClick = {
+                    if (combos.state.value.sim != sim) combos.clear()
+                    showCombos = true
                 }
             )
         }
@@ -193,14 +204,27 @@ internal fun AggregationCard(
     fun tested(preset: AggregationPreset?): SimState? = finderState.original?.let {
         if (preset == null) it else presetState(preset, it, bands, independentNr)
     }
+    ComboDialog(
+        show = showCombos,
+        sim = sim,
+        finder = combos,
+        onDismiss = { showCombos = false },
+        onScan = { combos.scan(sim, modem, bands) },
+        onTest = { list, mb -> combos.test(sim, modem, list, mb) },
+        onUse = { combo ->
+            showCombos = false
+            combos.use(sim, modem, combo)
+        }
+    )
     SpeedFinderDialog(
         show = showFinder,
         sim = sim,
+        engine = engine,
         finder = finder,
         settings = availablePresets(hardware, bands).size + 1,
         onDismiss = { showFinder = false },
         onStart = { url, mb ->
-            finder.start(SpeedFinder.Request(sim, hardware, bands, independentNr, nrModeSettable, url, mb))
+            finder.start(SpeedFinder.Request(sim, modem, bands, url, mb))
         },
         inUse = { tested(it) == simState },
         onUse = { preset ->
@@ -214,6 +238,7 @@ internal fun AggregationCard(
 private fun SpeedFinderDialog(
     show: Boolean,
     sim: Int,
+    engine: SpeedEngine,
     finder: SpeedFinder,
     /** How many settings a run tests. */
     settings: Int,
@@ -224,7 +249,7 @@ private fun SpeedFinderDialog(
     onUse: (AggregationPreset?) -> Unit
 ) {
     val state by finder.state.collectAsState()
-    var url by remember(show) { mutableStateOf(finder.url) }
+    var url by remember(show) { mutableStateOf(engine.url) }
     var choice by remember { mutableIntStateOf(1) }
     var badUrl by remember(show) { mutableStateOf(false) }
 
@@ -268,7 +293,7 @@ private fun SpeedFinderDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(6.dp))
-                Secondary(stringResource(R.string.finder_data_total, (SpeedFinder.DATA_CHOICES_MB[choice] * settings + SpeedFinder.PROBE_TOTAL_MB).toString()))
+                Secondary(stringResource(R.string.finder_data_total, (SpeedFinder.DATA_CHOICES_MB[choice] * settings + SpeedEngine.PROBE_TOTAL_MB).toString()))
             }
             Spacer(Modifier.height(16.dp))
             Buttons(
@@ -276,7 +301,7 @@ private fun SpeedFinderDialog(
                 stringResource(R.string.finder_start), {
                     val address = url.trim()
                     if (address.isEmpty() || address.startsWith("https://") || address.startsWith("http://")) {
-                        finder.url = address
+                        engine.url = address
                         onStart(address, SpeedFinder.DATA_CHOICES_MB[choice])
                     } else badUrl = true
                 }
@@ -319,17 +344,7 @@ private fun SpeedFinderDialog(
                     else if (!p.reached) Secondary(stringResource(R.string.finder_warn_not_offered))
                     if (p.preset?.skipsLowBands == true) Secondary(stringResource(R.string.finder_warn_no_low))
                 }
-                state.error?.let {
-                    ErrorText(stringResource(
-                        when (it) {
-                            SpeedFinder.RunError.DATA_OFF -> R.string.finder_data_off
-                            SpeedFinder.RunError.NO_SERVER -> R.string.finder_no_server
-                            SpeedFinder.RunError.READ_FAILED -> R.string.finder_read_failed
-                            SpeedFinder.RunError.RESTORE_FAILED -> R.string.finder_restore_failed
-                        }
-                    ))
-                    if (it == SpeedFinder.RunError.NO_SERVER) state.detail?.let { d -> Secondary(d) }
-                }
+                RunErrorText(state.error, state.detail)
             }
             Spacer(Modifier.height(16.dp))
             if (state.running) {
@@ -374,14 +389,8 @@ private fun ResultRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (onPick != null) {
-            // Drawn here: the library's radio button is blank until selected, which
-            // left nothing to show that a row can be chosen. The whole row is the target.
-            Box(
-                Modifier.size(22.dp).border(2.dp, if (selected) color else MiuixTheme.colorScheme.onSurfaceVariantSummary, CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                if (selected) Box(Modifier.size(12.dp).background(color, CircleShape))
-            }
+            // The whole row is the target.
+            RadioDot(selected)
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
@@ -412,7 +421,21 @@ private fun ResultRow(
 }
 
 @Composable
-private fun Buttons(left: String, onLeft: () -> Unit, right: String, onRight: () -> Unit) {
+internal fun RunErrorText(error: SpeedFinder.RunError?, detail: String?) {
+    if (error == null) return
+    ErrorText(stringResource(
+        when (error) {
+            SpeedFinder.RunError.DATA_OFF -> R.string.finder_data_off
+            SpeedFinder.RunError.NO_SERVER -> R.string.finder_no_server
+            SpeedFinder.RunError.READ_FAILED -> R.string.finder_read_failed
+            SpeedFinder.RunError.RESTORE_FAILED -> R.string.finder_restore_failed
+        }
+    ))
+    if (detail != null && error == SpeedFinder.RunError.NO_SERVER) Secondary(detail)
+}
+
+@Composable
+internal fun Buttons(left: String, onLeft: () -> Unit, right: String, onRight: () -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(text = left, onClick = onLeft, modifier = Modifier.weight(1f))
         TextButton(text = right, onClick = onRight, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
@@ -420,9 +443,9 @@ private fun Buttons(left: String, onLeft: () -> Unit, right: String, onRight: ()
 }
 
 @Composable
-private fun Secondary(text: String) =
+internal fun Secondary(text: String) =
     Text(text, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
 
 @Composable
-private fun ErrorText(text: String) =
+internal fun ErrorText(text: String) =
     Text(text, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.error)

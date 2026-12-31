@@ -82,6 +82,8 @@ import dev.qcom.bandmenu.NrMode
 import dev.qcom.bandmenu.RatType
 import dev.qcom.bandmenu.SimBandFilter
 import dev.qcom.bandmenu.SimState
+import dev.qcom.bandmenu.ComboFinder
+import dev.qcom.bandmenu.SpeedEngine
 import dev.qcom.bandmenu.SpeedFinder
 import dev.qcom.bandmenu.UsageMode
 import dev.qcom.bandmenu.copyForOtherSim
@@ -139,6 +141,8 @@ fun BandLockScreen(
     refreshKey1: Int,
     onApply: (Int, SimState) -> Unit,
     speedFinder: SpeedFinder,
+    comboFinder: ComboFinder,
+    speedEngine: SpeedEngine,
     earfcnOnlyLocked: Set<Int> = emptySet(),
     onRestoreStock: () -> Unit = {},
     restoringStock: Boolean = false,
@@ -311,6 +315,8 @@ fun BandLockScreen(
                                             independentNr = useIndependentLock,
                                             nrModeSettable = nrModeSettable,
                                             finder = speedFinder,
+                                            combos = comboFinder,
+                                            engine = speedEngine,
                                             // Mobile data runs on one SIM; the other can't be measured.
                                             measurable = activeDataSlot == null || activeDataSlot == slot,
                                             onApply = { onApply(slot, it) },

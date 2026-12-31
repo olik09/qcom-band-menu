@@ -37,7 +37,10 @@ class DaemonHolder(
     val networkMonitor = NetworkMonitor(daemonManager, diagClient, viewModelScope, ReplayRecorder(replayDir))
 
     /** Tries the aggregation presets and measures each (Bands page). */
-    val speedFinder = SpeedFinder(context.applicationContext, daemonManager, networkMonitor, modemLock, viewModelScope)
+    val speedEngine = SpeedEngine(context.applicationContext, daemonManager, networkMonitor)
+    val speedFinder = SpeedFinder(speedEngine, modemLock, viewModelScope)
+    /** Measures every combination of the bands on air (Bands page). */
+    val comboFinder = ComboFinder(speedEngine, modemLock, viewModelScope)
 
     val stockRestore = StockRestore(daemonManager, diagClient)
     val restoringStock = mutableStateOf(false)

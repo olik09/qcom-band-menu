@@ -482,9 +482,19 @@ class MainActivity : ComponentActivity() {
 
                 // The speed finder leaves the modem as it found it: show what it read back.
                 LaunchedEffect(Unit) {
-                    daemonHolder.speedFinder.restored.collect { (sim, state) ->
-                        modemState = if (sim == 1) modemState?.copy(sim1 = state) else modemState?.copy(sim2 = state)
+                    daemonHolder.speedEngine.changed.collect { (sim, state, locks) ->
+                        modemState = if (sim == 1) modemState?.copy(sim1 = state, sim1CellLock = locks)
+                            else modemState?.copy(sim2 = state, sim2CellLock = locks)
                         if (sim == 1) refreshKey0++ else refreshKey1++
+                        cellLockRefreshKey++
+                    }
+                }
+                LaunchedEffect(Unit) {
+                    daemonHolder.comboFinder.applied.collect { a ->
+                        snackbarIsError = a.error != null
+                        snackbarIsWarning = false
+                        snackbarMessage = a.error?.let { getString(R.string.combo_apply_failed, it) }
+                            ?: getString(R.string.combo_applied, a.combo.label)
                     }
                 }
 
@@ -1235,6 +1245,8 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     speedFinder = daemonHolder.speedFinder,
+                    comboFinder = daemonHolder.comboFinder,
+                    speedEngine = daemonHolder.speedEngine,
                     earfcnOnlyLocked = earfcnOnlyLocks.keys,
                     restoringStock = daemonHolder.restoringStock.value,
                     onRestoreStock = stock@{
@@ -1257,7 +1269,7 @@ class MainActivity : ComponentActivity() {
                                     earfcnOnlyLocks = earfcnOnlyLocks.filterKeys {
                                         StockItem.EARFCN_LOCK in report.left[it].orEmpty()
                                     }
-                                    if (report.failed.isEmpty()) daemonHolder.speedFinder.forgetInterrupted()
+                                    if (report.failed.isEmpty()) daemonHolder.speedEngine.run { interrupted.value.forEach(::forget) }
                                     snackbarIsError = report.failed.isNotEmpty()
                                     snackbarIsWarning = !snackbarIsError && !report.clean
                                     snackbarMessage = when {

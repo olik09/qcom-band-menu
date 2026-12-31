@@ -2493,3 +2493,101 @@ en = Restored, but the modem kept: {items}
 [stock.failed]
 en = Couldn't restore SIM {sims}. Try again
 
+# ── Band combinations (Bands page) ──
+
+[combo.title]
+en = Band combinations
+
+[combo.summary]
+en = Choose 4G and 5G bands to combine, or test them all
+
+[combo.intro]
+en = First a scan finds the 4G and 5G bands you can get here. Then choose which to combine, or measure every combination. Data drops on and off, so don't start it during a call. Your settings are put back afterwards.
+
+[combo.scan_cost]
+en = The scan takes a few minutes and up to {mb} MB
+
+[combo.scan]
+en = Scan
+
+[combo.rescan]
+en = Scan again
+
+[combo.scanning]
+en = Looking for bands…
+
+[combo.found]
+en = Found: {bands}
+
+[combo.4g]
+en = 4G bands
+
+[combo.5g]
+en = 5G bands
+
+[combo.no_5g]
+en = No 5G band found here
+
+[combo.main]
+en = Main 4G band
+
+[combo.main_auto]
+en = Automatic
+
+[combo.main_name]
+en = {bands}, main {band}
+
+[combo.main_warn]
+en = This locks the phone to one 4G cell. If you move away you may lose signal: choose Automatic or restore to stock.
+
+[combo.sa]
+en = {bands} without 4G
+
+[combo.pick_4g]
+en = Choose at least one 4G band
+
+[combo.apply]
+en = Apply {bands}
+
+[combo.applied]
+en = Applied {bands}. The network page shows which are in use
+
+[combo.apply_failed]
+en = Couldn't apply it: {error}
+
+[combo.network_decides]
+en = This allows only these bands. The network decides how many it turns on at once.
+
+[combo.data]
+en = Data per combination
+
+[combo.plan]
+en = {count} combinations, about {minutes} minutes, up to {mb} MB. The fastest are measured twice.
+
+[combo.too_many]
+en = {count} combinations is too many. Untick some bands.
+
+[combo.test_all]
+en = Test all combinations
+
+[combo.progress]
+en = Testing {done} of {total}
+
+[combo.repeating]
+en = Measuring the fastest again
+
+[combo.used]
+en = Used: {bands}
+
+[combo.all_active]
+en = All bands active
+
+[combo.runs]
+en = Runs: {runs}
+
+[combo.never_full]
+en = The network never turned on all the 4G bands together with 5G during this test.
+
+[combo.back]
+en = Back to bands
+

@@ -77,6 +77,8 @@ fun MainScreen(
     onApply: (Int, dev.qcom.bandmenu.SimState) -> Unit,
     /** Bands page: the aggregation presets' speed test. */
     speedFinder: dev.qcom.bandmenu.SpeedFinder,
+    comboFinder: dev.qcom.bandmenu.ComboFinder,
+    speedEngine: dev.qcom.bandmenu.SpeedEngine,
     /** SIMs (1, 2) with an EARFCN-only lock, as far as it was read. */
     earfcnOnlyLocked: Set<Int> = emptySet(),
     /** Bands page: undo everything on every SIM; true while that runs. */
@@ -232,6 +234,8 @@ fun MainScreen(
                             refreshKey1 = refreshKey1,
                             onApply = onApply,
                             speedFinder = speedFinder,
+                            comboFinder = comboFinder,
+                            speedEngine = speedEngine,
                             earfcnOnlyLocked = earfcnOnlyLocked,
                             onRestoreStock = onRestoreStock,
                             restoringStock = restoringStock,
