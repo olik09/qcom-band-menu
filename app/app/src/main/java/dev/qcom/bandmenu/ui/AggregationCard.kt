@@ -81,6 +81,8 @@ private fun presetName(preset: AggregationPreset?): String = stringResource(
         AggregationPreset.LTE_NR -> R.string.agg_lte_nr
         AggregationPreset.NR -> R.string.agg_nr
         AggregationPreset.LTE -> R.string.agg_lte
+        AggregationPreset.LTE_NR_MID -> R.string.agg_lte_nr_mid
+        AggregationPreset.LTE_MID -> R.string.agg_lte_mid
     }
 )
 
@@ -132,7 +134,7 @@ internal fun AggregationCard(
     }
     Card(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         WindowDropdownPreference(
-            entries = listOf(DropdownEntry(items = availablePresets(hardware).map { preset ->
+            entries = listOf(DropdownEntry(items = availablePresets(hardware, bands).map { preset ->
                 val target = presetState(preset, simState, bands, independentNr)
                 DropdownItem(
                     text = presetName(preset),
@@ -195,7 +197,7 @@ internal fun AggregationCard(
         show = showFinder,
         sim = sim,
         finder = finder,
-        settings = availablePresets(hardware).size + 1,
+        settings = availablePresets(hardware, bands).size + 1,
         onDismiss = { showFinder = false },
         onStart = { url, mb ->
             finder.start(SpeedFinder.Request(sim, hardware, bands, independentNr, nrModeSettable, url, mb))
@@ -310,10 +312,12 @@ private fun SpeedFinderDialog(
                         }
                     )
                 }
+                if (state.retesting) Secondary(stringResource(R.string.finder_retesting))
                 if (state.stage == Stage.RESTORING) Secondary(stringResource(R.string.finder_restoring))
                 picked?.let { p ->
                     if (p.failure == Failure.NO_SERVICE) ErrorText(stringResource(R.string.finder_warn_no_service))
                     else if (!p.reached) Secondary(stringResource(R.string.finder_warn_not_offered))
+                    if (p.preset?.skipsLowBands == true) Secondary(stringResource(R.string.finder_warn_no_low))
                 }
                 state.error?.let {
                     ErrorText(stringResource(

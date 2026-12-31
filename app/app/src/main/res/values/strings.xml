@@ -291,6 +291,8 @@
     <string name="agg_lte_nr">5G + 4G together (NSA)</string>
     <string name="agg_nr">5G aggregation only (SA)</string>
     <string name="agg_lte">4G aggregation only</string>
+    <string name="agg_lte_nr_mid">5G + 4G, no low 4G bands</string>
+    <string name="agg_lte_mid">4G only, no low bands</string>
     <string name="agg_current">Your settings before the test</string>
     <string name="agg_limit_no_lte">4G is off, so it can\'t be combined</string>
     <string name="agg_limit_no_nr">5G is off, so it can\'t be combined</string>
@@ -326,6 +328,8 @@
     <string name="finder_in_use">In use now</string>
     <string name="finder_again">Test again</string>
     <string name="finder_warn_no_service">This one had no mobile data here. You can still use it, but you may be offline until you change it.</string>
+    <string name="finder_warn_no_low">Without the low bands, signal may be weaker indoors and outside the city.</string>
+    <string name="finder_retesting">Testing your own settings again…</string>
     <string name="finder_warn_not_offered">The network didn\'t give this combination during the test. It may in another place.</string>
     <string name="finder_not_offered">Not offered here, got %1$s</string>
     <string name="finder_no_service">No mobile data with this setting</string>

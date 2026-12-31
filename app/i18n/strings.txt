@@ -2320,6 +2320,12 @@ en = 5G aggregation only (SA)
 [agg.lte]
 en = 4G aggregation only
 
+[agg.lte_nr_mid]
+en = 5G + 4G, no low 4G bands
+
+[agg.lte_mid]
+en = 4G only, no low bands
+
 [agg.current]
 en = Your settings before the test
 
@@ -2424,6 +2430,12 @@ en = Test again
 
 [finder.warn_no_service]
 en = This one had no mobile data here. You can still use it, but you may be offline until you change it.
+
+[finder.warn_no_low]
+en = Without the low bands, signal may be weaker indoors and outside the city.
+
+[finder.retesting]
+en = Testing your own settings again…
 
 [finder.warn_not_offered]
 en = The network didn't give this combination during the test. It may in another place.

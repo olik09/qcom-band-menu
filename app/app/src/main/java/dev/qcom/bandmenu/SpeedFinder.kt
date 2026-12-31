@@ -80,7 +80,9 @@ class SpeedFinder(
         /** The download servers' names; every setting is measured against the same ones. */
         val servers: List<String> = emptyList(),
         /** Why no server could be used. */
-        val detail: String? = null
+        val detail: String? = null,
+        /** The user's own settings are being tried a second time. */
+        val retesting: Boolean = false
     ) {
         val running get() = stage != Stage.IDLE && stage != Stage.DONE
     }
@@ -116,7 +118,7 @@ class SpeedFinder(
 
     fun start(r: Request) {
         if (job?.isActive == true || r.sim in _interrupted.value) return
-        val plan = listOf<AggregationPreset?>(null) + availablePresets(r.hardware)
+        val plan = listOf<AggregationPreset?>(null) + availablePresets(r.hardware, r.bands)
         _state.value = State(sim = r.sim, stage = Stage.CHOOSING, plan = plan)
         job = scope.launch {
             try {
@@ -183,11 +185,22 @@ class SpeedFinder(
                 AppLog.i(TAG, "SIM ${r.sim} ${preset ?: "current"}: $result")
                 _state.update { it.copy(results = it.results + result, liveMbps = 0.0) }
             }
+            // Going first, the user's settings meet whatever state the connection was
+            // in: one run had no data there, then the same bands worked a minute later.
+            // So a failure is tried again on a fresh registration before it's believed.
+            if (_state.value.results.firstOrNull()?.failure != null) {
+                _state.update { it.copy(retesting = true) }
+                stage(Stage.APPLYING)
+                apply(r.sim, original, r.hardware, r.independentNr, r.nrModeSettable)
+                val again = test(r, servers, null, original, cellular, settle = true)
+                AppLog.i(TAG, "SIM ${r.sim} current, again: $again")
+                _state.update { it.copy(results = listOf(again) + it.results.drop(1), liveMbps = 0.0) }
+            }
         } finally {
             cellular.stop()
             closeAll()
             withContext(NonCancellable) {
-                _state.update { it.copy(stage = Stage.RESTORING, liveMbps = 0.0) }
+                _state.update { it.copy(stage = Stage.RESTORING, liveMbps = 0.0, retesting = false) }
                 restore(r.sim, original, r.hardware, r.independentNr, r.nrModeSettable)
             }
         }
@@ -242,7 +255,7 @@ class SpeedFinder(
         mbps to if (bytes.get() == 0L) lastError[0] ?: "timeout" else null
     }
 
-    private suspend fun test(r: Request, servers: List<String>, preset: AggregationPreset?, original: SimState, cellular: Cellular): Result {
+    private suspend fun test(r: Request, servers: List<String>, preset: AggregationPreset?, original: SimState, cellular: Cellular, settle: Boolean = preset != null): Result {
         stage(Stage.APPLYING)
         if (preset != null) {
             val target = presetState(preset, original, r.bands, r.independentNr)
@@ -250,7 +263,7 @@ class SpeedFinder(
             if (error != null) return Result(preset, failure = Failure.REJECTED, detail = error)
         }
         stage(Stage.WAITING)
-        if (!waitForData(r.sim, preset, cellular, settle = preset != null))
+        if (!waitForData(r.sim, preset, cellular, settle))
             return Result(preset, failure = Failure.NO_SERVICE)
         stage(Stage.MEASURING)
         val first = measure(r, servers, preset, cellular)
@@ -276,8 +289,8 @@ class SpeedFinder(
             val up = mode in DATA_MODES && cellular.network != null
             val wanted = when (preset) {
                 AggregationPreset.NR -> mode == ServiceMode.NR_SA
-                AggregationPreset.LTE_NR -> mode == ServiceMode.LTE || mode == ServiceMode.NR_NSA
-                AggregationPreset.LTE -> mode == ServiceMode.LTE
+                AggregationPreset.LTE_NR, AggregationPreset.LTE_NR_MID -> mode == ServiceMode.LTE || mode == ServiceMode.NR_NSA
+                AggregationPreset.LTE, AggregationPreset.LTE_MID -> mode == ServiceMode.LTE
                 else -> true
             }
             // Registered isn't enough: right after a change data can still be dead.
@@ -322,9 +335,9 @@ class SpeedFinder(
         watcher.cancel()
         val mode = best?.first
         val reached = when (preset) {
-            AggregationPreset.LTE_NR -> mode == ServiceMode.NR_NSA
+            AggregationPreset.LTE_NR, AggregationPreset.LTE_NR_MID -> mode == ServiceMode.NR_NSA
             AggregationPreset.NR -> mode == ServiceMode.NR_SA
-            AggregationPreset.LTE -> mode == ServiceMode.LTE
+            AggregationPreset.LTE, AggregationPreset.LTE_MID -> mode == ServiceMode.LTE
             else -> true
         }
         // A trickle that died isn't a speed.
@@ -549,5 +562,7 @@ fun bestResult(results: List<SpeedFinder.Result>): SpeedFinder.Result? {
     val close = usable.filter { it.mbps!! >= top * 0.9 }
     return close.firstOrNull { it.preset == null }
         ?: close.firstOrNull { it.preset == AggregationPreset.AUTO }
+        // Going without the low bands costs coverage, so it has to be clearly faster.
+        ?: close.filter { it.preset?.skipsLowBands != true }.maxByOrNull { it.mbps!! }
         ?: close.maxBy { it.mbps!! }
 }

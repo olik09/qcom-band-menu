@@ -24,8 +24,17 @@ enum class AggregationPreset {
     /** Standalone NR with NR CA. */
     NR,
     /** LTE CA without NR. */
-    LTE
+    LTE,
+    /** As [LTE_NR] and [LTE], without LTE's narrow bands below 1 GHz: indoors the
+     *  phone often picks one as its primary, with wider ones in reach. */
+    LTE_NR_MID,
+    LTE_MID;
+
+    val skipsLowBands get() = this == LTE_NR_MID || this == LTE_MID
 }
+
+/** LTE bands below 1 GHz: far-reaching, but 5 to 10 MHz wide as a rule. */
+val LOW_LTE_BANDS = setOf(5, 6, 8, 12, 13, 14, 17, 18, 19, 20, 26, 27, 28, 29, 31, 44, 67, 68, 71, 72, 73, 85, 87, 88, 103, 106)
 
 /**
  * The state [preset] applies on top of [current], from the [bands] the page
@@ -34,23 +43,31 @@ enum class AggregationPreset {
  * With one NR mask for SA and NSA ([independentNr] false) both lists are set.
  */
 fun presetState(preset: AggregationPreset, current: SimState, bands: SimBandFilter, independentNr: Boolean): SimState {
-    val rats = (if (preset == AggregationPreset.LTE) current.ratMask - RatType.NR else current.ratMask + RatType.NR) + RatType.LTE
-    val base = current.copy(ratMask = rats, lteBands = bands.lte)
+    val rats = (if (preset == AggregationPreset.LTE || preset == AggregationPreset.LTE_MID) current.ratMask - RatType.NR else current.ratMask + RatType.NR) + RatType.LTE
+    val base = current.copy(ratMask = rats, lteBands = if (preset.skipsLowBands) bands.lte - LOW_LTE_BANDS else bands.lte)
     val nsa = if (independentNr) bands.nrNsa else bands.nrNsa + bands.nrSa
     val sa = if (independentNr) bands.nrSa else nsa
     val oneMask = !independentNr
     return when (preset) {
         AggregationPreset.AUTO -> base.copy(nrMode = NrMode.BOTH, nrNsaBands = nsa, nrSaBands = sa)
-        AggregationPreset.LTE_NR -> base.copy(nrMode = NrMode.NSA, nrNsaBands = nsa, nrSaBands = if (oneMask) sa else base.nrSaBands)
+        AggregationPreset.LTE_NR, AggregationPreset.LTE_NR_MID -> base.copy(nrMode = NrMode.NSA, nrNsaBands = nsa, nrSaBands = if (oneMask) sa else base.nrSaBands)
         AggregationPreset.NR -> base.copy(nrMode = NrMode.SA, nrSaBands = sa, nrNsaBands = if (oneMask) nsa else base.nrNsaBands)
-        AggregationPreset.LTE -> base
+        AggregationPreset.LTE, AggregationPreset.LTE_MID -> base
     }
 }
 
-/** The presets this modem can do: the NR ones need NR hardware. */
-fun availablePresets(hardware: HardwareBands): List<AggregationPreset> =
-    if (hardware.nr.isEmpty()) listOf(AggregationPreset.AUTO, AggregationPreset.LTE)
-    else AggregationPreset.entries
+/**
+ * The presets that make sense with [bands]: the NR ones need NR hardware, the
+ * ones without low bands need both kinds, or they'd change nothing or leave none.
+ */
+fun availablePresets(hardware: HardwareBands, bands: SimBandFilter): List<AggregationPreset> {
+    val mid = (hardware.lte intersect bands.lte) - LOW_LTE_BANDS
+    val low = (hardware.lte intersect bands.lte) intersect LOW_LTE_BANDS
+    return AggregationPreset.entries.filter { p ->
+        (hardware.nr.isNotEmpty() || p == AggregationPreset.AUTO || p == AggregationPreset.LTE || p == AggregationPreset.LTE_MID) &&
+            (!p.skipsLowBands || (mid.isNotEmpty() && low.isNotEmpty()))
+    }
+}
 
 /** A setting that keeps the modem from aggregating all it could. */
 enum class AggregationLimit { NO_LTE, NO_NR, SA_ONLY, NO_NSA_BANDS, ONE_LTE_BAND, ONE_NR_BAND, LTE_CELL_LOCK, NR_CELL_LOCK }

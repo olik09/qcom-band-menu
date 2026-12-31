@@ -45,7 +45,7 @@ class AggregationTest {
             assertTrue(RatType.GSM in s.ratMask)
             assertFalse(RatType.WCDMA in s.ratMask)
             assertEquals(setOf(900), s.gsmBands)
-            assertEquals(p != AggregationPreset.LTE, RatType.NR in s.ratMask)
+            assertEquals(p != AggregationPreset.LTE && p != AggregationPreset.LTE_MID, RatType.NR in s.ratMask)
         }
     }
 
@@ -215,5 +215,33 @@ class AggregationTest {
         assertEquals("gNB 5", parse("""{"valid":true,"type":"gnb_allowlist","type_raw":4,"gnb_allowlist":{"gnb_ids":[5],"id_bits":22}}""").describe())
         assertFalse(parse("""{"valid":true,"type":"none","type_raw":2}""").active)
         assertTrue(NrCellLockState(true, "multi_pci", 3, multiPciLock = true).active)
+    }
+
+    // ── Without low bands ──
+
+    @Test
+    fun midPresets_dropOnlyLowLteBands() {
+        val nsa = presetState(AggregationPreset.LTE_NR_MID, open, all, true)
+        assertEquals(setOf(1, 3), nsa.lteBands)
+        assertEquals(NrMode.NSA, nsa.nrMode)
+        assertEquals(hw.nr, nsa.nrNsaBands)
+        assertEquals(setOf(1, 3), presetState(AggregationPreset.LTE_MID, open, all, true).lteBands)
+    }
+
+    @Test
+    fun midPresets_onlyWhereTheyMakeADifference() {
+        val mid = setOf(AggregationPreset.LTE_NR_MID, AggregationPreset.LTE_MID)
+        assertTrue(availablePresets(hw, all).containsAll(mid))
+        assertTrue("no low bands to drop", availablePresets(hw, all.copy(lte = setOf(1, 3))).none { it in mid })
+        assertTrue("nothing would be left", availablePresets(hw, all.copy(lte = setOf(28))).none { it in mid })
+        assertEquals(listOf(AggregationPreset.AUTO, AggregationPreset.LTE, AggregationPreset.LTE_MID), availablePresets(hw.copy(nr = emptySet()), all))
+    }
+
+    @Test
+    fun best_noLowBandsMustBeClearlyFaster() {
+        val full = Result(AggregationPreset.LTE_NR, 80.0)
+        val mid = Result(AggregationPreset.LTE_NR_MID, 85.0)
+        assertEquals(full, bestResult(listOf(full, mid)))
+        assertEquals(AggregationPreset.LTE_NR_MID, bestResult(listOf(full, mid.copy(mbps = 120.0)))?.preset)
     }
 }
