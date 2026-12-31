@@ -2366,7 +2366,19 @@ en = Only for the SIM that carries mobile data
 en = Tries each setting on mobile data, then puts yours back. Data drops briefly between tests, so don't start it during a call. Cell locks stay on.
 
 [finder.url]
-en = Download address
+en = Download address (leave empty for automatic)
+
+[finder.url_auto]
+en = Automatic
+
+[finder.server]
+en = Server: {server}
+
+[finder.choosing]
+en = Choosing a server…
+
+[finder.no_server]
+en = No download server could be reached, so nothing was changed
 
 [finder.data]
 en = Data per setting

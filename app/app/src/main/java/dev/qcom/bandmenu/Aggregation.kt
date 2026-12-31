@@ -79,7 +79,7 @@ fun aggregationLimits(
         if (nr && nrBands.size == 1) add(AggregationLimit.ONE_NR_BAND)
     }
     if (lte && state.lteBands.size == 1) add(AggregationLimit.ONE_LTE_BAND)
-    if (locks.nr.valid && locks.nr.type != "none") add(AggregationLimit.NR_CELL_LOCK)
+    if (locks.nr.active) add(AggregationLimit.NR_CELL_LOCK)
     if (earfcnOnlyLock || (locks.lte.valid && locks.lte.locks.isNotEmpty())) add(AggregationLimit.LTE_CELL_LOCK)
 }
 

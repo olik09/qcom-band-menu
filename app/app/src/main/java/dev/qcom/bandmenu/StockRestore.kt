@@ -24,7 +24,7 @@ fun notStock(state: SimState, locks: CellLockState, plmn: PlmnLockState, hw: Har
     if (!state.lteBands.containsAll(hw.lte)) add(StockItem.LTE)
     if (!state.nrSaBands.containsAll(hw.nr) || !state.nrNsaBands.containsAll(hw.nr)) add(StockItem.NR)
     if (state.nrMode == NrMode.SA || state.nrMode == NrMode.NSA) add(StockItem.NR_MODE)
-    if (locks.nr.valid && locks.nr.type != "none") add(StockItem.NR_CELL_LOCK)
+    if (locks.nr.active) add(StockItem.NR_CELL_LOCK)
     if (locks.lte.valid && locks.lte.locks.isNotEmpty()) add(StockItem.LTE_CELL_LOCK)
     if (plmn.valid && plmn.mode == "manual") add(StockItem.PLMN_LOCK)
     if (state.usageMode == UsageMode.DATA) add(StockItem.USAGE)
@@ -84,10 +84,21 @@ class StockRestore(private val daemon: DaemonManager, private val diag: DiagClie
         }
         // Only when it differs: some modems refuse any write of the mode.
         if (hw.nr.isNotEmpty() && now.simState?.nrMode != NrMode.BOTH) step("mode") { daemon.modeSet(NrMode.BOTH) }
-        if (hw.nr.isNotEmpty()) step("nr lock") { daemon.nrCellLockClear() }
+        if (hw.nr.isNotEmpty()) clearNrLock(sim)
         step("lte lock") { daemon.lteCellLockClear() }
         if (now.plmnLockState?.mode != "automatic") step("plmn") { daemon.plmnLockClear() }
         if (now.simState?.usageMode == UsageMode.DATA) step("usage") { daemon.usagePrefSet(UsageMode.VOICE) }
+    }
+
+    /** The clear can take effect after its reply, so it's checked, and repeated if the lock is still there. */
+    private fun clearNrLock(sim: Int) {
+        for (attempt in 1..3) {
+            step("nr lock") { daemon.nrCellLockClear() }
+            val lock = runCatching { JsonStateParser.parseResponse(daemon.queryNrCellLock()).cellLockState?.nr }.getOrNull()
+            AppLog.i(TAG, "SIM $sim: NR lock type=${lock?.type} raw=${lock?.typeRaw} after clear $attempt: ${lock?.describe() ?: "none"}")
+            if (lock?.active != true) return
+            Thread.sleep(1000)
+        }
     }
 
     private fun step(name: String, send: () -> org.json.JSONObject): Boolean {

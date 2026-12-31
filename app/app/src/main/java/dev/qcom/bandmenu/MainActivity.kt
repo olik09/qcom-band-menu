@@ -1263,8 +1263,12 @@ class MainActivity : ComponentActivity() {
                                     snackbarMessage = when {
                                         report.failed.isNotEmpty() -> getString(R.string.stock_failed, report.failed.joinToString(", "))
                                         !report.clean -> getString(R.string.stock_partial,
-                                            report.left.entries.joinToString("; ") { (sim, items) ->
-                                                "SIM $sim: " + items.joinToString(", ") { it.name.replace('_', ' ') }
+                                            report.left.toSortedMap().entries.joinToString("; ") { (sim, items) ->
+                                                "SIM $sim: " + items.joinToString(", ") { item ->
+                                                    val what = if (item == StockItem.NR_CELL_LOCK)
+                                                        report.sims.firstOrNull { it.sim == sim }?.locks?.nr?.describe() else null
+                                                    item.name.replace('_', ' ') + (what?.let { " ($it)" } ?: "")
+                                                }
                                             })
                                         else -> getString(R.string.stock_done)
                                     }

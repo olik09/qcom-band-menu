@@ -74,7 +74,7 @@ class AggregationTest {
         )
         val locks = CellLockState(
             LteCellLockState(true, listOf(LteCellLockEntry(1, 1300))),
-            NrCellLockState(valid = true, type = "pci")
+            NrCellLockState(valid = true, type = "pci", pciLock = NrPciLock(12, 30, 640000, setOf(78)))
         )
         assertEquals(listOf(AggregationLimit.NR_CELL_LOCK, AggregationLimit.LTE_CELL_LOCK), aggregationLimits(open, locks, hw))
         assertEquals(listOf(AggregationLimit.LTE_CELL_LOCK), aggregationLimits(open, CellLockState(), hw, earfcnOnlyLock = true))
@@ -196,7 +196,24 @@ class AggregationTest {
     @Test
     fun stock_namesEverythingLeft() {
         val s = SimState(setOf(RatType.LTE), setOf(900), setOf(1), setOf(3), hw.nr, setOf(78), NrMode.SA, UsageMode.DATA)
-        val locks = CellLockState(LteCellLockState(true, listOf(LteCellLockEntry(1, 1300))), NrCellLockState(true, "arfcn"))
+        val locks = CellLockState(LteCellLockState(true, listOf(LteCellLockEntry(1, 1300))), NrCellLockState(true, "arfcn", arfcnLock = listOf(NrArfcnLockEntry(640000, 30))))
         assertEquals(StockItem.entries - StockItem.EARFCN_LOCK, notStock(s, locks, PlmnLockState(true, "manual"), hw))
+    }
+
+    @Test
+    fun nrLock_needsSomethingItIsLockedTo() {
+        // Parsed as the daemon sends it when the modem's reply has no type.
+        fun parse(nr: String) = JsonStateParser.parseCellLockState(org.json.JSONObject("""{"nr_cell_lock":$nr}""")).nr
+        val untyped = parse("""{"valid":true,"type":"unknown","type_raw":99,"pci_lock":null,"arfcn_lock":null,"multi_pci_lock":null,"gnb_allowlist":null}""")
+        assertFalse(untyped.active)
+        assertNull(untyped.describe())
+        val zeroed = parse("""{"valid":true,"type":"pci","type_raw":0,"pci_lock":{"pci":0,"scs_khz":0,"arfcn":0,"bands":[]},"arfcn_lock":[]}""")
+        assertFalse(zeroed.active)
+        val real = parse("""{"valid":true,"type":"pci","type_raw":0,"pci_lock":{"pci":0,"scs_khz":30,"arfcn":640000,"bands":[78]}}""")
+        assertTrue("PCI 0 is a real cell", real.active)
+        assertEquals("ARFCN 640000, PCI 0", real.describe())
+        assertEquals("gNB 5", parse("""{"valid":true,"type":"gnb_allowlist","type_raw":4,"gnb_allowlist":{"gnb_ids":[5],"id_bits":22}}""").describe())
+        assertFalse(parse("""{"valid":true,"type":"none","type_raw":2}""").active)
+        assertTrue(NrCellLockState(true, "multi_pci", 3, multiPciLock = true).active)
     }
 }

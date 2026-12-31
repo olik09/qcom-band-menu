@@ -103,7 +103,35 @@ data class NrCellLockState(
     val arfcnLock: List<NrArfcnLockEntry>? = null,
     val multiPciLock: Boolean = false,
     val gnbAllowlist: NrGnbAllowlist? = null
-)
+) {
+    /**
+     * Whether NR is really locked: the reply must name what it's locked to.
+     * [type] alone doesn't tell. A modem can leave the type out when nothing is
+     * locked ("unknown"; reported for both SIMs of a OnePlus 15), and an all-zero
+     * reply reads as "pci".
+     */
+    val active: Boolean get() = valid && when (type) {
+        "none" -> false
+        "pci" -> hasPci
+        "arfcn" -> hasArfcn
+        "multi_pci" -> true
+        "gnb_allowlist" -> hasGnb
+        else -> hasPci || hasArfcn || hasGnb
+    }
+
+    private val hasPci get() = (pciLock?.arfcn ?: 0) > 0
+    private val hasArfcn get() = arfcnLock.orEmpty().any { it.arfcn > 0 }
+    private val hasGnb get() = !gnbAllowlist?.gnbIds.isNullOrEmpty()
+
+    /** What it's locked to, e.g. "ARFCN 640000, PCI 12"; null when not [active]. */
+    fun describe(): String? = when {
+        !active -> null
+        type != "arfcn" && hasPci -> "ARFCN ${pciLock!!.arfcn}, PCI ${pciLock.pci}"
+        hasArfcn -> "ARFCN " + arfcnLock.orEmpty().filter { it.arfcn > 0 }.joinToString(", ") { it.arfcn.toString() }
+        hasGnb -> "gNB " + gnbAllowlist!!.gnbIds.joinToString(", ")
+        else -> type
+    }
+}
 
 data class CellLockState(
     val lte: LteCellLockState = LteCellLockState(),

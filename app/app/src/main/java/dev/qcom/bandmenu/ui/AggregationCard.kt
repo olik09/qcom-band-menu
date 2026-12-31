@@ -1,6 +1,9 @@
 package dev.qcom.bandmenu.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -8,7 +11,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
@@ -52,7 +57,6 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
-import top.yukonga.miuix.kmp.basic.RadioButton
 import top.yukonga.miuix.kmp.basic.TabRowWithContour
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -122,7 +126,10 @@ internal fun AggregationCard(
     var confirmStock by remember { mutableStateOf(false) }
     val finderState by finder.state.collectAsState()
     val limits = remember(simState, locks, hardware, earfcnOnlyLock) { aggregationLimits(simState, locks, hardware, earfcnOnlyLock) }
-    val limitLines = limits.map { limitText(it) }
+    val limitLines = limits.map { limit ->
+        val what = if (limit == AggregationLimit.NR_CELL_LOCK) locks.nr.describe() else null
+        limitText(limit) + (what?.let { " ($it)" } ?: "")
+    }
     Card(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         WindowDropdownPreference(
             entries = listOf(DropdownEntry(items = availablePresets(hardware).map { preset ->
@@ -241,7 +248,7 @@ private fun SpeedFinderDialog(
                 Secondary(stringResource(R.string.finder_url))
                 Spacer(Modifier.height(6.dp))
                 TextField(
-                    value = url, onValueChange = { url = it; badUrl = false }, label = "https://…",
+                    value = url, onValueChange = { url = it; badUrl = false }, label = stringResource(R.string.finder_url_auto),
                     singleLine = true, modifier = Modifier.fillMaxWidth(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done)
                 )
@@ -259,14 +266,14 @@ private fun SpeedFinderDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(6.dp))
-                Secondary(stringResource(R.string.finder_data_total, (SpeedFinder.DATA_CHOICES_MB[choice] * settings).toString()))
+                Secondary(stringResource(R.string.finder_data_total, (SpeedFinder.DATA_CHOICES_MB[choice] * settings + SpeedFinder.PROBE_TOTAL_MB).toString()))
             }
             Spacer(Modifier.height(16.dp))
             Buttons(
                 stringResource(R.string.common_cancel), onDismiss,
                 stringResource(R.string.finder_start), {
                     val address = url.trim()
-                    if (address.startsWith("https://") || address.startsWith("http://")) {
+                    if (address.isEmpty() || address.startsWith("https://") || address.startsWith("http://")) {
                         finder.url = address
                         onStart(address, SpeedFinder.DATA_CHOICES_MB[choice])
                     } else badUrl = true
@@ -277,6 +284,7 @@ private fun SpeedFinderDialog(
             // Any result can be chosen; the recommended one is only the starting choice.
             var picked by remember(state.results.size, state.running) { mutableStateOf(best) }
             Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+                state.server?.let { Secondary(stringResource(R.string.finder_server, it)) }
                 state.plan.forEachIndexed { i, preset ->
                     val result = state.results.getOrNull(i)
                     ResultRow(
@@ -292,6 +300,7 @@ private fun SpeedFinderDialog(
                             result != null -> null
                             !state.running -> "–"
                             i > state.results.size || state.stage == Stage.RESTORING -> stringResource(R.string.finder_pending)
+                            state.stage == Stage.CHOOSING -> stringResource(R.string.finder_choosing)
                             state.stage == Stage.APPLYING -> stringResource(R.string.finder_applying)
                             state.stage == Stage.WAITING -> stringResource(R.string.finder_waiting)
                             else -> "${state.liveMbps.toInt()} Mbps"
@@ -307,10 +316,12 @@ private fun SpeedFinderDialog(
                     ErrorText(stringResource(
                         when (it) {
                             SpeedFinder.RunError.DATA_OFF -> R.string.finder_data_off
+                            SpeedFinder.RunError.NO_SERVER -> R.string.finder_no_server
                             SpeedFinder.RunError.READ_FAILED -> R.string.finder_read_failed
                             SpeedFinder.RunError.RESTORE_FAILED -> R.string.finder_restore_failed
                         }
                     ))
+                    if (it == SpeedFinder.RunError.NO_SERVER) state.detail?.let { d -> Secondary(d) }
                 }
             }
             Spacer(Modifier.height(16.dp))
@@ -356,8 +367,14 @@ private fun ResultRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (onPick != null) {
-            // Display only: the whole row is the tap target.
-            RadioButton(selected = selected, onClick = null)
+            // Drawn here: the library's radio button is blank until selected, which
+            // left nothing to show that a row can be chosen. The whole row is the target.
+            Box(
+                Modifier.size(22.dp).border(2.dp, if (selected) color else MiuixTheme.colorScheme.onSurfaceVariantSummary, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                if (selected) Box(Modifier.size(12.dp).background(color, CircleShape))
+            }
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
