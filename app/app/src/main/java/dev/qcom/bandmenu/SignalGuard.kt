@@ -31,16 +31,18 @@ interface GuardLink {
 }
 
 /**
- * Removes a SIM's locks once it has had neither 4G nor 5G for [LIMIT_MS]
+ * Removes a SIM's locks once it has had neither 4G nor 5G for [minutes]
  * without a break. A reading that failed says nothing, so it neither counts
  * nor resets; but the time only counts while readings keep coming, because
  * signal in between would go unseen.
  */
 class SignalGuard(
     private val now: () -> Long,
+    /** Asked at every check: a change counts at once. */
+    private val minutes: () -> Int,
     /** Flight mode or a call: no signal, or only 2G/3G, is to be expected. */
     private val excused: () -> Boolean,
-    private val onUnlocked: (sim: Int, left: List<StockItem>) -> Unit
+    private val onUnlocked: (sim: Int, minutes: Int, left: List<StockItem>) -> Unit
 ) {
     private class Loss(val since: Long, var seen: Long)
     private val losses = mutableMapOf<Int, Loss>()
@@ -70,7 +72,7 @@ class SignalGuard(
                 AppLog.i(TAG, "SIM $sim: no 4G or 5G ($mode)")
             }
             loss.seen = t
-            if (t - loss.since < LIMIT_MS) continue
+            if (t - loss.since < minutes() * 60_000L) continue
             if (unlock(sim, link)) done += sim
             losses -= sim
         }
@@ -87,7 +89,7 @@ class SignalGuard(
         val before = link.stock.locks(sim) ?: return false
         if (before.isEmpty()) return true
         if (before == stuck[sim]) return false
-        AppLog.w(TAG, "SIM $sim: no 4G or 5G for ${LIMIT_MS / 60_000} minutes, removing $before")
+        AppLog.w(TAG, "SIM $sim: no 4G or 5G for ${minutes()} minutes, removing $before")
         val report = link.stock.unlock(sim) ?: return false
         val left = report.left[sim].orEmpty()
         if (sim !in report.failed) {
@@ -97,13 +99,19 @@ class SignalGuard(
         }
         link.show(report)
         if (left.isEmpty()) stuck -= sim else stuck[sim] = left
-        onUnlocked(sim, left)
+        onUnlocked(sim, minutes(), left)
         return left.isEmpty() && sim !in report.failed
     }
 
     companion object {
         private const val TAG = "SignalGuard"
-        const val LIMIT_MS = 5 * 60_000L
+        const val DEFAULT_MINUTES = 5
+        /** The phone is kept awake while it counts, so not for days. */
+        val MINUTES = 1..180
+
+        /** What was typed, null if it isn't a number of minutes in [MINUTES]. */
+        fun parseMinutes(text: String): Int? = text.trim().toIntOrNull()?.takeIf { it in MINUTES }
+
         /** Longest silence between two readings that still counts as one loss. */
         const val GAP_MS = 2 * 60_000L
         private val HAVE_SIGNAL = setOf(ServiceMode.LTE, ServiceMode.NR_NSA, ServiceMode.NR_SA)

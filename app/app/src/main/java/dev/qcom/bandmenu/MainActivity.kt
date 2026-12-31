@@ -507,9 +507,10 @@ class MainActivity : ComponentActivity() {
 
                 // Watch the signal of every SIM with something locked, also after the app is closed.
                 val guardOn by GuardSettings.enabled.collectAsState()
+                val guardMinutes by GuardSettings.minutes.collectAsState()
                 val interruptedSims by daemonHolder.speedEngine.interrupted.collectAsState()
                 val testingSims by daemonHolder.testing.collectAsState(emptySet())
-                LaunchedEffect(modemState, earfcnOnlyLocks, guardOn, interruptedSims, testingSims) {
+                LaunchedEffect(modemState, earfcnOnlyLocks, guardOn, guardMinutes, interruptedSims, testingSims) {
                     val m = modemState
                     if (!guardOn) SignalGuardService.watch(applicationContext, emptySet())
                     else if (m != null) {

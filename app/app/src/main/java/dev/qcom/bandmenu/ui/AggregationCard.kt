@@ -43,6 +43,7 @@ import dev.qcom.bandmenu.GuardSettings
 import dev.qcom.bandmenu.HardwareBands
 import dev.qcom.bandmenu.ModemTraits
 import dev.qcom.bandmenu.R
+import dev.qcom.bandmenu.SignalGuard
 import dev.qcom.bandmenu.SimBandFilter
 import dev.qcom.bandmenu.SimState
 import dev.qcom.bandmenu.SpeedEngine
@@ -132,6 +133,7 @@ internal fun AggregationCard(
     var showCombos by rememberSaveable { mutableStateOf(false) }
     val modem = remember(hardware, independentNr, nrModeSettable) { ModemTraits(hardware, independentNr, nrModeSettable) }
     var confirmStock by remember { mutableStateOf(false) }
+    var editMinutes by rememberSaveable { mutableStateOf(false) }
     val finderState by finder.state.collectAsState()
     val limits = remember(simState, locks, hardware, earfcnOnlyLock) { aggregationLimits(simState, locks, hardware, earfcnOnlyLock) }
     val limitLines = limits.map { limit ->
@@ -189,11 +191,17 @@ internal fun AggregationCard(
         }
         val context = LocalContext.current
         val guard by GuardSettings.enabled.collectAsState()
+        val guardMinutes by GuardSettings.minutes.collectAsState()
         SwitchPreference(
             checked = guard,
             onCheckedChange = { GuardSettings.setEnabled(context, it) },
             title = stringResource(R.string.guard_title),
-            summary = stringResource(R.string.guard_summary)
+            summary = stringResource(R.string.guard_summary, guardMinutes.toString())
+        )
+        if (guard) ArrowPreference(
+            title = stringResource(R.string.guard_time),
+            summary = stringResource(R.string.guard_time_summary, guardMinutes.toString()),
+            onClick = { editMinutes = true }
         )
         ArrowPreference(
             title = stringResource(R.string.stock_title),
@@ -217,6 +225,7 @@ internal fun AggregationCard(
             }
         )
     }
+    GuardTimeDialog(editMinutes) { editMinutes = false }
     // What choosing a result applies: exactly what was tested.
     fun tested(preset: AggregationPreset?): SimState? = finderState.original?.let {
         if (preset == null) it else presetState(preset, it, bands, independentNr)
@@ -249,6 +258,36 @@ internal fun AggregationCard(
             tested(preset)?.let(onApply)
         }
     )
+}
+
+/** How many minutes without signal before the locks go. */
+@Composable
+internal fun GuardTimeDialog(show: Boolean, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var text by rememberSaveable(show) { mutableStateOf(GuardSettings.minutes.value.toString()) }
+    var bad by remember(show) { mutableStateOf(false) }
+    val range = SignalGuard.MINUTES
+    WindowDialog(show = show, title = stringResource(R.string.guard_time), summary = stringResource(R.string.guard_time_help), onDismissRequest = onDismiss) {
+        Column {
+            TextField(
+                value = text, onValueChange = { text = it.take(4); bad = false }, label = stringResource(R.string.guard_time_label),
+                singleLine = true, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done)
+            )
+            if (bad) {
+                Spacer(Modifier.height(6.dp))
+                ErrorText(stringResource(R.string.guard_time_bad, range.first.toString(), range.last.toString()))
+            }
+            Spacer(Modifier.height(16.dp))
+            Buttons(
+                stringResource(R.string.common_cancel), onDismiss,
+                stringResource(R.string.guard_time_save), {
+                    val minutes = SignalGuard.parseMinutes(text)
+                    if (minutes == null) bad = true else { GuardSettings.setMinutes(context, minutes); onDismiss() }
+                }
+            )
+        }
+    }
 }
 
 @Composable

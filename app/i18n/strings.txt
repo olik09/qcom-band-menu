@@ -2727,7 +2727,7 @@ en = Something went wrong, so it stopped early. Your settings were put back unle
 en = Unlock when signal is lost
 
 [guard.summary]
-en = After 5 minutes without 4G or 5G, removes all locks on that SIM: bands, cells and operator. Works with the app closed.
+en = After {minutes} min without 4G or 5G, removes all locks on that SIM: bands, cells and operator. Works with the app closed.
 
 [guard.channel]
 en = Signal watch
@@ -2739,14 +2739,32 @@ en = Locks removed
 en = Watching the signal
 
 [guard.watching_text]
-en = Locks are removed after 5 minutes without 4G or 5G
+en = Locks are removed after {minutes} min without 4G or 5G
 
 [guard.unlocked]
 en = Signal lost, locks removed
 
 [guard.unlocked_text]
-en = SIM {sim} had no 4G or 5G for 5 minutes, so all its locks were removed. You can set them again in the app.
+en = SIM {sim} had no 4G or 5G for {minutes} min, so all its locks were removed. You can set them again in the app.
 
 [guard.partly_text]
-en = SIM {sim} had no 4G or 5G for 5 minutes. These couldn't be removed: {items}
+en = SIM {sim} had no 4G or 5G for {minutes} min. These couldn't be removed: {items}
+
+[guard.time]
+en = Time before unlocking
+
+[guard.time_summary]
+en = {minutes} min
+
+[guard.time_help]
+en = How long the signal has to be gone before the locks are removed. A longer time uses more battery where there is no signal.
+
+[guard.time_label]
+en = Minutes
+
+[guard.time_bad]
+en = Enter a whole number from {min} to {max}
+
+[guard.time_save]
+en = Save
 

@@ -42,8 +42,9 @@ class SignalGuardTest {
         override suspend fun finished() {}
     }
     private val told = mutableListOf<Pair<Int, List<StockItem>>>()
-    private val guard = SignalGuard({ time.ms }, { excused }, { sim, left -> told += sim to left })
+    private val guard = SignalGuard({ time.ms }, { minutes }, { excused }, { sim, _, left -> told += sim to left })
     private var watched = setOf(1)
+    private var minutes = SignalGuard.DEFAULT_MINUTES
 
     /** Polls for [minutes]; [every] overrides the service's pace. */
     private fun run(minutes: Double, every: Long? = null) {
@@ -89,6 +90,32 @@ class SignalGuardTest {
         assertEquals(listOf(1 to emptyList<StockItem>()), told)
         assertEquals(1, shown.size)
         assertEquals("nothing to watch any more", emptySet<Int>(), watched)
+    }
+
+    @Test
+    fun theTimeCanBeChosenAndChangedWhileItCounts() {
+        minutes = 30
+        lockEverything(); loseB3()
+        run(29.0)
+        assertLocked()
+        run(2.0)
+        assertEquals(stock, modem.state)
+
+        told.clear(); watched = setOf(1); minutes = 60; modem.inReach = setOf(1, 3, 28)
+        lockEverything(); loseB3()
+        run(3.0)
+        assertLocked()
+        minutes = 2
+        run(0.5)
+        assertEquals(stock, modem.state)
+    }
+
+    @Test
+    fun whatCanBeTyped() {
+        assertEquals(1, SignalGuard.parseMinutes("1"))
+        assertEquals(180, SignalGuard.parseMinutes(" 180 "))
+        assertEquals("Arabic digits", 15, SignalGuard.parseMinutes("\u0661\u0665"))
+        for (bad in listOf("", "0", "-5", "181", "2.5", "abc", "99999999999")) assertNull(bad, SignalGuard.parseMinutes(bad))
     }
 
     @Test

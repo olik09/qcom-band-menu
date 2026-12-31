@@ -46,7 +46,18 @@ object GuardSettings {
     private val _enabled = MutableStateFlow(true)
     val enabled: StateFlow<Boolean> = _enabled
 
-    fun load(c: Context) { _enabled.value = prefs(c).getBoolean("enabled", true) }
+    private val _minutes = MutableStateFlow(SignalGuard.DEFAULT_MINUTES)
+    /** How long without signal before it unlocks. */
+    val minutes: StateFlow<Int> = _minutes
+
+    fun load(c: Context) {
+        _enabled.value = prefs(c).getBoolean("enabled", true)
+        _minutes.value = prefs(c).getInt("minutes", SignalGuard.DEFAULT_MINUTES).coerceIn(SignalGuard.MINUTES)
+    }
+    fun setMinutes(c: Context, m: Int) {
+        _minutes.value = m
+        prefs(c).edit().putInt("minutes", m).apply()
+    }
     fun setEnabled(c: Context, on: Boolean) {
         _enabled.value = on
         prefs(c).edit().putBoolean("enabled", on).apply()
@@ -149,6 +160,8 @@ class SignalGuardService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        // Started without the app, after a reboot.
+        GuardSettings.load(this)
         running = this
         scope.launch { watch() }
     }
@@ -165,8 +178,13 @@ class SignalGuardService : Service() {
     }
 
     private suspend fun watch() {
-        val guard = SignalGuard(SystemClock::elapsedRealtime, ::excused, ::unlocked)
+        val guard = SignalGuard(SystemClock::elapsedRealtime, { GuardSettings.minutes.value }, ::excused, ::unlocked)
+        var told = GuardSettings.minutes.value
         while (true) {
+            if (GuardSettings.minutes.value != told) {
+                told = GuardSettings.minutes.value
+                getSystemService(NotificationManager::class.java).notify(NOTE_WATCHING, watchingNote())
+            }
             val sims = GuardSettings.sims(this)
             if (sims.isEmpty() && finish()) return
             awake.acquire(CHECK_MS)
@@ -215,15 +233,15 @@ class SignalGuardService : Service() {
         channel(CHANNEL_WATCHING, R.string.guard_channel, NotificationManager.IMPORTANCE_LOW)
         val text = AppLanguage.wrap(this)
         return Notification.Builder(this, CHANNEL_WATCHING).setSmallIcon(R.drawable.ic_stat_guard)
-            .setContentTitle(text.getString(R.string.guard_watching)).setContentText(text.getString(R.string.guard_watching_text))
+            .setContentTitle(text.getString(R.string.guard_watching)).setContentText(text.getString(R.string.guard_watching_text, GuardSettings.minutes.value.toString()))
             .setContentIntent(open()).setOngoing(true).build()
     }
 
-    private fun unlocked(sim: Int, left: List<StockItem>) {
+    private fun unlocked(sim: Int, minutes: Int, left: List<StockItem>) {
         channel(CHANNEL_UNLOCKED, R.string.guard_channel_unlocked, NotificationManager.IMPORTANCE_DEFAULT)
         val text = AppLanguage.wrap(this)
-        val body = if (left.isEmpty()) text.getString(R.string.guard_unlocked_text, sim.toString())
-            else text.getString(R.string.guard_partly_text, sim.toString(), left.joinToString(", ") { it.name.replace('_', ' ') })
+        val body = if (left.isEmpty()) text.getString(R.string.guard_unlocked_text, sim.toString(), minutes.toString())
+            else text.getString(R.string.guard_partly_text, sim.toString(), minutes.toString(), left.joinToString(", ") { it.name.replace('_', ' ') })
         getSystemService(NotificationManager::class.java).notify(NOTE_UNLOCKED + sim, Notification.Builder(this, CHANNEL_UNLOCKED)
             .setSmallIcon(R.drawable.ic_stat_guard).setContentTitle(text.getString(R.string.guard_unlocked))
             .setContentText(body).setStyle(Notification.BigTextStyle().bigText(body)).setContentIntent(open()).setAutoCancel(true).build())
