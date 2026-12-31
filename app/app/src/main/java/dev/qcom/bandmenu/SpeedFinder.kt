@@ -77,8 +77,8 @@ class SpeedFinder(
         val error: RunError? = null,
         /** The settings before the run: what the presets were built on, and what "yours" means in the results. */
         val original: SimState? = null,
-        /** The download server's name; every setting is measured against the same one. */
-        val server: String? = null,
+        /** The download servers' names; every setting is measured against the same ones. */
+        val servers: List<String> = emptyList(),
         /** Why no server could be used. */
         val detail: String? = null
     ) {
@@ -88,7 +88,7 @@ class SpeedFinder(
     class Request(
         val sim: Int, val hardware: HardwareBands, val bands: SimBandFilter,
         val independentNr: Boolean, val nrModeSettable: Boolean,
-        /** Blank = choose one of [SERVERS]. */
+        /** Blank = use [SERVERS]. */
         val url: String, val megabytes: Int
     )
 
@@ -163,19 +163,23 @@ class SpeedFinder(
         }
         _state.update { it.copy(original = original) }
         val cellular = Cellular().also { it.start() }
-        val server = try { chooseServer(r.url, cellular) } catch (e: CancellationException) { cellular.stop(); throw e }
-        if (server == null) {
+        val servers = try { chooseServers(r.url, cellular) } catch (e: CancellationException) { cellular.stop(); throw e }
+        if (servers.isEmpty()) {
             // Nothing has been changed yet, so there is nothing to put back.
             cellular.stop()
             _state.update { it.copy(error = RunError.NO_SERVER) }
             return
         }
-        _state.update { it.copy(server = URL(server).host) }
+        // A preset that is what the user already has would be the same test twice.
+        val tests = plan.filter {
+            it == null || BandValidator.validateSimState(presetState(it, original, r.bands, r.independentNr), r.hardware) != original
+        }
+        _state.update { it.copy(servers = servers.map { s -> URL(s).host }, plan = tests) }
         try {
             // commit(), not apply(): it must be on disk before the modem changes.
             withContext(Dispatchers.IO) { prefs.edit().putString(key(r.sim), SimStateCodec.encode(original)).commit() }
-            for (preset in plan) {
-                val result = test(r, server, preset, original, cellular)
+            for (preset in tests) {
+                val result = test(r, servers, preset, original, cellular)
                 AppLog.i(TAG, "SIM ${r.sim} ${preset ?: "current"}: $result")
                 _state.update { it.copy(results = it.results + result, liveMbps = 0.0) }
             }
@@ -190,24 +194,39 @@ class SpeedFinder(
     }
 
     /**
-     * The server to measure against: the user's own if it answers, else the
-     * fastest of [SERVERS] from here. One that refuses (HTTP 429) or doesn't
-     * answer is passed over, before any setting has been changed.
+     * The servers to measure against, fastest first: the user's own if it
+     * answers, else those of [SERVERS] that do. All are used at once, so each
+     * sees only a connection or two per test: one alone took the first test and
+     * then stopped answering. Runs before any setting has been changed.
      */
-    private suspend fun chooseServer(own: String, cellular: Cellular): String? {
+    private suspend fun chooseServers(own: String, cellular: Cellular): List<String> {
         val t0 = System.nanoTime()
-        while (cellular.network == null) {
-            if (elapsedMs(t0) > 15_000) { _state.update { it.copy(detail = "no mobile data") }; return null }
-            delay(200)
+        while (cellular.network == null || !online(cellular)) {
+            if (elapsedMs(t0) > 20_000) { _state.update { it.copy(detail = "no mobile data") }; return emptyList() }
+            delay(500)
         }
-        var best: Pair<String, Double>? = null
+        val working = mutableListOf<Pair<String, Double>>()
         for (url in if (own.isBlank()) SERVERS else listOf(own)) {
             val (mbps, error) = probe(url, cellular)
             AppLog.i(TAG, "server ${URL(url).host}: ${error ?: "${mbps.toInt()} Mbps"}")
             if (error != null) _state.update { it.copy(detail = "${URL(url).host}: $error") }
-            else if (best == null || mbps > best.second) best = url to mbps
+            else working += url to mbps
         }
-        return best?.first
+        return working.sortedByDescending { it.second }.map { it.first }
+    }
+
+    /** Whether mobile data really gets through, whatever the download servers do. */
+    private suspend fun online(cellular: Cellular): Boolean = withContext(Dispatchers.IO) {
+        CHECKS.any { url ->
+            var conn: HttpURLConnection? = null
+            try {
+                conn = cellular.network?.openConnection(URL(url)) as? HttpURLConnection ?: return@any false
+                conn.connectTimeout = 4000
+                conn.readTimeout = 4000
+                conn.useCaches = false
+                conn.responseCode == 204
+            } catch (_: Exception) { false } finally { runCatching { conn?.disconnect() } }
+        }
     }
 
     /** A short download: its speed, or why it failed. */
@@ -215,7 +234,7 @@ class SpeedFinder(
         val bytes = AtomicLong()
         val lastError = arrayOfNulls<String>(1)
         val t0 = System.nanoTime()
-        val workers = List(3) { launch(Dispatchers.IO) { stream(url, cellular, bytes, PROBE_BYTES) { lastError[0] = it } } }
+        val workers = List(2) { launch(Dispatchers.IO) { stream(listOf(url), 0, cellular, bytes, PROBE_BYTES) { lastError[0] = it } } }
         while (elapsedMs(t0) < PROBE_MS && bytes.get() < PROBE_BYTES && workers.any { it.isActive }) delay(50)
         val mbps = bytes.get() * 8_000.0 / (System.nanoTime() - t0)
         workers.forEach { it.cancel() }
@@ -223,7 +242,7 @@ class SpeedFinder(
         mbps to if (bytes.get() == 0L) lastError[0] ?: "timeout" else null
     }
 
-    private suspend fun test(r: Request, server: String, preset: AggregationPreset?, original: SimState, cellular: Cellular): Result {
+    private suspend fun test(r: Request, servers: List<String>, preset: AggregationPreset?, original: SimState, cellular: Cellular): Result {
         stage(Stage.APPLYING)
         if (preset != null) {
             val target = presetState(preset, original, r.bands, r.independentNr)
@@ -234,7 +253,14 @@ class SpeedFinder(
         if (!waitForData(r.sim, preset, cellular, settle = preset != null))
             return Result(preset, failure = Failure.NO_SERVICE)
         stage(Stage.MEASURING)
-        return measure(r, server, preset, cellular)
+        val first = measure(r, servers, preset, cellular)
+        if (first.failure == null) return first
+        // Once more before blaming the setting: a connection can stall for a moment.
+        stage(Stage.WAITING)
+        delay(3000)
+        if (!waitForData(r.sim, preset, cellular, settle = false)) return Result(preset, failure = Failure.NO_SERVICE)
+        stage(Stage.MEASURING)
+        return measure(r, servers, preset, cellular)
     }
 
     /**
@@ -254,17 +280,18 @@ class SpeedFinder(
                 AggregationPreset.LTE -> mode == ServiceMode.LTE
                 else -> true
             }
-            if (up && (wanted || elapsedMs(t0) > PREFERRED_MODE_MS)) return true
+            // Registered isn't enough: right after a change data can still be dead.
+            if (up && (wanted || elapsedMs(t0) > PREFERRED_MODE_MS) && online(cellular)) return true
             delay(500)
         }
         return false
     }
 
-    private suspend fun measure(r: Request, server: String, preset: AggregationPreset?, cellular: Cellular): Result = coroutineScope {
+    private suspend fun measure(r: Request, servers: List<String>, preset: AggregationPreset?, cellular: Cellular): Result = coroutineScope {
         val limit = r.megabytes * 1_000_000L
         val bytes = AtomicLong()
         val lastError = arrayOfNulls<String>(1)
-        val workers = List(STREAMS) { launch(Dispatchers.IO) { stream(server, cellular, bytes, limit) { lastError[0] = it } } }
+        val workers = List(STREAMS) { i -> launch(Dispatchers.IO) { stream(servers, i, cellular, bytes, limit) { lastError[0] = it } } }
         // The carriers under load: idle, the network drops the secondary ones.
         var best: Pair<ServiceMode, Aggregate?>? = null
         val watcher = launch {
@@ -278,8 +305,12 @@ class SpeedFinder(
         }
         val t0 = System.nanoTime()
         val samples = mutableListOf(0L to 0L)
-        while (elapsedMs(t0) < MEASURE_MS && bytes.get() < limit && workers.any { it.isActive }) {
+        // The time counts from the first data, not from the first connection attempt.
+        var dataAt = 0L
+        while (bytes.get() < limit && workers.any { it.isActive }) {
+            if (dataAt == 0L) { if (elapsedMs(t0) > FIRST_BYTE_MS) break } else if (elapsedMs(dataAt) > MEASURE_MS) break
             delay(200)
+            if (dataAt == 0L && bytes.get() > 0) dataAt = System.nanoTime()
             samples += (System.nanoTime() - t0) to bytes.get()
             _state.update { it.copy(liveMbps = rateMbps(samples.takeLast(6))) }
         }
@@ -296,7 +327,8 @@ class SpeedFinder(
             AggregationPreset.LTE -> mode == ServiceMode.LTE
             else -> true
         }
-        if (bytes.get() == 0L) Result(preset, mode = mode, reached = reached, failure = Failure.DOWNLOAD, detail = lastError[0] ?: "timeout")
+        // A trickle that died isn't a speed.
+        if (bytes.get() < MIN_BYTES) Result(preset, aggregate = best?.second, mode = mode, reached = reached, failure = Failure.DOWNLOAD, detail = lastError[0] ?: "timeout")
         else Result(preset, steadyMbps(samples), best?.second, mode, reached)
     }
 
@@ -304,10 +336,17 @@ class SpeedFinder(
         // The NR leg first (an NSA round before it is added reads as LTE), then width.
         (if (v.first == ServiceMode.LTE) 0.0 else 1e6) + (v.second?.let { it.carriers * 1e3 + it.mhz } ?: 0.0)
 
-    /** One download stream: request after request until cancelled or [limit] is reached in all. */
-    private suspend fun stream(url: String, cellular: Cellular, bytes: AtomicLong, limit: Long, onError: (String) -> Unit) {
+    /**
+     * One download stream: request after request until cancelled or [limit] is
+     * reached in all. It starts on server number [first] and moves to the next
+     * whenever one fails; one that refuses (HTTP 4xx) isn't asked again.
+     */
+    private suspend fun stream(servers: List<String>, first: Int, cellular: Cellular, bytes: AtomicLong, limit: Long, onError: (String) -> Unit) {
         val buf = ByteArray(64 * 1024)
-        while (currentCoroutineContext().isActive && bytes.get() < limit) {
+        val left = servers.toMutableList()
+        var at = first
+        while (currentCoroutineContext().isActive && bytes.get() < limit && left.isNotEmpty()) {
+            val url = left[at % left.size]
             var conn: HttpURLConnection? = null
             try {
                 val sep = if ('?' in url) '&' else '?'
@@ -316,14 +355,15 @@ class SpeedFinder(
                 val network = cellular.network ?: throw IOException("no mobile data")
                 conn = network.openConnection(target) as HttpURLConnection
                 open.add(conn)
-                conn.connectTimeout = 5000
-                conn.readTimeout = 5000
+                conn.connectTimeout = 6000
+                conn.readTimeout = 6000
                 conn.setRequestProperty("Accept-Encoding", "identity")
                 val code = conn.responseCode
                 if (code in 400..499) {
                     // The server refuses: asking again only prolongs it.
                     onError("HTTP $code")
-                    return
+                    left -= url
+                    continue
                 }
                 if (code !in 200..299) throw IOException("HTTP $code")
                 conn.inputStream.use { input ->
@@ -338,6 +378,7 @@ class SpeedFinder(
             } catch (e: Exception) {
                 if (!currentCoroutineContext().isActive) return
                 onError(e.message?.take(60) ?: e.javaClass.simpleName)
+                at++
                 delay(500)
             } finally {
                 conn?.let { open.remove(it); runCatching { it.disconnect() } }
@@ -444,6 +485,10 @@ class SpeedFinder(
             "https://fra-de-ping.vultr.com/vultr.com.1000MB.bin", // Frankfurt
             "https://proof.ovh.net/files/1Gb.dat" // France
         )
+        /** Tiny pages that answer 204 and nothing else (what phones use to test a connection). */
+        private val CHECKS = listOf("http://connectivitycheck.gstatic.com/generate_204", "http://cp.cloudflare.com/generate_204")
+        private const val FIRST_BYTE_MS = 15_000L
+        private const val MIN_BYTES = 1_000_000L
         private const val PROBE_BYTES = 10_000_000L
         private const val PROBE_MS = 4_000L
         /** What choosing a server can use on top of the tests. */

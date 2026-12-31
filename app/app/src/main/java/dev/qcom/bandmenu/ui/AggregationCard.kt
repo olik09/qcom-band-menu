@@ -284,7 +284,10 @@ private fun SpeedFinderDialog(
             // Any result can be chosen; the recommended one is only the starting choice.
             var picked by remember(state.results.size, state.running) { mutableStateOf(best) }
             Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
-                state.server?.let { Secondary(stringResource(R.string.finder_server, it)) }
+                if (state.servers.isNotEmpty()) Secondary(
+                    state.servers.singleOrNull()?.let { stringResource(R.string.finder_server, it) }
+                        ?: stringResource(R.string.finder_servers, state.servers.size.toString())
+                )
                 state.plan.forEachIndexed { i, preset ->
                     val result = state.results.getOrNull(i)
                     ResultRow(

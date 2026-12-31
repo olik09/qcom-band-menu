@@ -309,6 +309,7 @@
     <string name="finder_url">Download address (leave empty for automatic)</string>
     <string name="finder_url_auto">Automatic</string>
     <string name="finder_server">Server: %1$s</string>
+    <string name="finder_servers">Using %1$s download servers</string>
     <string name="finder_choosing">Choosing a server…</string>
     <string name="finder_no_server">No download server could be reached, so nothing was changed</string>
     <string name="finder_data">Data per setting</string>

@@ -2374,6 +2374,9 @@ en = Automatic
 [finder.server]
 en = Server: {server}
 
+[finder.servers]
+en = Using {count} download servers
+
 [finder.choosing]
 en = Choosing a server…
 
