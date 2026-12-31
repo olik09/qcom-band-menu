@@ -28,7 +28,10 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
     data class State(
         val sim: Int = 1,
         val stage: Stage = Stage.IDLE,
+        /** The bands found, one cell each. */
         val cells: List<LteCell> = emptyList(),
+        /** The cells worth trying as the primary, a few per band. */
+        val mains: List<LteCell> = emptyList(),
         /** NR bands that work with LTE, and on their own. */
         val nrNsa: Set<Int> = emptySet(),
         val nrSa: Set<Int> = emptySet(),
@@ -187,7 +190,8 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
         }
         val up = engine.waitForData(sim, cellular, settle = true, preferredMs = 12_000, timeoutMs = 25_000) { s ->
             if (combo.sa) s.mode == ServiceMode.NR_SA
-            else primaryLteBand(s).let { if (combo.main != null) it == combo.main.band else it in combo.lte }
+            else if (combo.main != null) primaryLteCell(s)?.let { it.earfcn == combo.main.earfcn && it.pci == combo.main.pci } == true
+            else primaryLteBand(s) in combo.lte
         }
         if (!up) return ComboResult(combo, failure = SpeedFinder.Failure.NO_SERVICE)
         val m = engine.measure(sim, servers, megabytes, cellular, onRate = { rate -> _state.update { it.copy(liveMbps = rate) } })
@@ -206,6 +210,11 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
         val base = original.state
         val lteAll = modem.hardware.lte intersect bands.lte
         val cells = mutableListOf<LteCell>()
+        val heard = mutableListOf<LteCell>()
+        fun hear(seen: List<NetworkSnapshot>) {
+            heard += seen.flatMap(::allLteCells).filter { it.band in lteAll }
+            _state.update { it.copy(mains = mainCandidates(heard, MAINS_PER_BAND)) }
+        }
         fun note(found: List<LteCell>, allowed: Set<Int>) {
             for (c in found.filter { it.band in lteAll }) {
                 val old = cells.firstOrNull { it.band == c.band }
@@ -221,6 +230,7 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
             if (left.isEmpty()) return@repeat
             val before = cells.map { it.band }.toSet()
             val seen = look(sim, modem, comboState(Combo(left), base, modem.independentNr), cellular) { primaryLteBand(it) in left }
+            hear(seen)
             seen.forEach { note(lteCells(it), left) }
             val new = cells.map { it.band }.toSet() - before
             left = if (seen.isEmpty() || new.isEmpty()) emptySet() else left - new
@@ -235,6 +245,7 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
                     val allowed = nrAll - _state.value.nrNsa
                     if (allowed.isEmpty()) break
                     val seen = look(sim, modem, comboState(Combo(lte, allowed), base, modem.independentNr), cellular) { primaryLteBand(it) in lte }
+                    hear(seen)
                     seen.forEach { note(lteCells(it), lte) }
                     val found = seen.flatMap { nrBands(it, allowed) }.toSet()
                     if (found.isEmpty()) break
@@ -268,6 +279,7 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
         private const val SCAN_MB = 8
         private const val LTE_PASSES = 4
         private const val NR_PASSES = 3
+        private const val MAINS_PER_BAND = 3
         /** What a scan can use: every pass, and choosing the servers. */
         const val SCAN_TOTAL_MB = SCAN_MB * (LTE_PASSES + 2 * NR_PASSES + 1) + SpeedEngine.PROBE_TOTAL_MB
         const val REPEATS = 3

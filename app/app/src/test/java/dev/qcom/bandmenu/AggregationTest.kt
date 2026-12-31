@@ -123,7 +123,7 @@ class AggregationTest {
     @Test
     fun aggregate_lteCountsOnlyActiveScells() {
         val g = CarrierGroup("Carrier aggregation", "", listOf(c("P", "B3", 20.0, "Primary"), c("S1", "B1", 15.0), c("S2", "B28", 10.0, "Configured")))
-        assertEquals(Aggregate(2, 35.0, true, "B3 + B1"), aggregateOf(snap(ServiceMode.LTE, listOf(g))))
+        assertEquals(Aggregate(2, 35.0, true, "B3 + B1", ready = "B28"), aggregateOf(snap(ServiceMode.LTE, listOf(g))))
     }
 
     @Test

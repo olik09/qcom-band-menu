@@ -847,9 +847,10 @@ private fun NetworkContent(
     // combined ENDC share one key so the table keeps its place when NSA comes and goes.
     val groups = snap.endc?.takeIf { !endcSeparate }?.let(::listOf) ?: snap.carrierGroups
     // What the tables add up to, once there is something to add up.
-    remember(snap) { dev.qcom.bandmenu.aggregateOf(snap) }?.takeIf { it.carriers > 1 }?.let { a ->
+    remember(snap) { dev.qcom.bandmenu.aggregateOf(snap) }?.takeIf { it.carriers > 1 || it.ready.isNotEmpty() }?.let { a ->
         Text(
-            aggregateText(a) + "  \u00B7  " + a.bands,
+            stringResource(R.string.agg_in_use, aggregateText(a), a.bands) +
+                if (a.ready.isEmpty()) "" else "\n" + stringResource(R.string.combo_ready, a.ready),
             style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
         )

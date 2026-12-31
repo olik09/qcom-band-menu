@@ -107,7 +107,9 @@ data class Aggregate(
     val mhz: Double,
     /** False when a carrier's bandwidth isn't known (NR SCells without DIAG). */
     val complete: Boolean,
-    val bands: String
+    val bands: String,
+    /** Carriers set up but idle just now, "B3 + B1": the network switches them on with traffic. */
+    val ready: String = ""
 )
 
 /**
@@ -133,7 +135,13 @@ fun aggregateOf(s: NetworkSnapshot): Aggregate? {
         else -> emptyList()
     }
     if (all.isEmpty()) return null
+    val idle = when (s.mode) {
+        ServiceMode.LTE -> s.carrierGroups.firstOrNull()?.carriers.orEmpty()
+        ServiceMode.NR_NSA -> s.endc?.carriers.orEmpty()
+        else -> emptyList()
+    }.filterNot(::inUse).mapNotNull { it.band }.joinToString(" + ")
     return Aggregate(
+        ready = idle,
         carriers = all.size,
         mhz = all.sumOf { it.second ?: 0.0 },
         complete = all.all { it.second != null },
@@ -141,7 +149,9 @@ fun aggregateOf(s: NetworkSnapshot): Aggregate? {
     )
 }
 
-private fun inUse(c: Carrier) = c.state != "Configured"
+/** Switched on, or with data in the last window: DIAG gives the state of one
+ *  moment, and a secondary goes off and on many times during a download. */
+private fun inUse(c: Carrier) = c.state != "Configured" || (c.diag?.transportBlocks ?: 0) > 0
 
 /**
  * The daemon commands that take the modem from [current] to [target], in the

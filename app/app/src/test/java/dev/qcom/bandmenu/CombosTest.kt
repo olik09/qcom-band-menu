@@ -132,4 +132,38 @@ class CombosTest {
         assertEquals("B28, EARFCN 9260, PCI 256/24", LteCellLockState(true, listOf(LteCellLockEntry(256, 9260), LteCellLockEntry(24, 9260))).describe())
         assertNull(LteCellLockState(true).describe())
     }
+
+    // ── The other site: B28 + B3 + B3 + n40 ──
+
+    private fun pdsch(tb: Int) = dev.qcom.bandmenu.network.DiagCarrier(
+        slot = 1, earfcn = 1450, pci = 394, band = 3, bandwidthMhz = 20.0, state = 1, rsrp = null, rsrq = null, sinr = null,
+        transportBlocks = tb, mbps = 0.0, ulMbps = null, bler = null, mcs = null, rbs = null, modulation = null,
+        rank = null, transmissionMode = null, txAntennas = null, rxAntennas = null)
+
+    @Test
+    fun aCarrierWithDataIsInUseWhateverItsState() {
+        val s1 = c("S1", "B3", "1450", 394, -114.9).copy(state = "Configured", diag = pdsch(45))
+        val s2 = c("S2", "B3", "1279", 256, -117.4, 15.0).copy(state = "Configured", diag = pdsch(0))
+        val s = snap(ServiceMode.NR_NSA, listOf(p, s1, s2), listOf(p, s1, s2, c("SCG", "n40", "462270", 855, -102.0, null)))
+        assertEquals(Aggregate(3, 30.0, false, "B28 + B3 + n40", ready = "B3"), aggregateOf(s))
+    }
+
+    @Test
+    fun severalCellsOfABandAreTriedAsPrimary() {
+        val other = LteCell(28, 9260, 394, -108.8)
+        val weak = listOf(LteCell(28, 9260, 161, -110.0), LteCell(28, 9260, 159, -119.0))
+        // The same cell heard twice counts once, at its best.
+        val mains = mainCandidates(listOf(b28, other, b3, b28.copy(rsrp = -105.0)) + weak, 3)
+        assertEquals(listOf(b3, b28, other, weak[0]), mains)
+        val all = allCombos(listOf(b3, b28), setOf(40), emptySet(), mains)
+        assertEquals(mains, all.subList(1, 5).map { it.main })
+        assertTrue(all.subList(0, 5).all { it.nr == setOf(40) })
+        assertEquals("one per band without 5G", 2, all.count { it.main != null && it.nr.isEmpty() })
+    }
+
+    @Test
+    fun primaryCellIsReadWithItsPci() {
+        assertEquals(b28, primaryLteCell(snap(ServiceMode.LTE, listOf(p))))
+        assertNull(primaryLteCell(snap(ServiceMode.NR_SA, listOf(p))))
+    }
 }

@@ -42,6 +42,7 @@ import dev.qcom.bandmenu.Combo
 import dev.qcom.bandmenu.ComboFinder
 import dev.qcom.bandmenu.ComboFinder.Stage
 import dev.qcom.bandmenu.ComboResult
+import dev.qcom.bandmenu.LteCell
 import dev.qcom.bandmenu.R
 import dev.qcom.bandmenu.SpeedFinder.Failure
 import dev.qcom.bandmenu.allCombos
@@ -57,9 +58,15 @@ import top.yukonga.miuix.kmp.window.WindowDialog
 /** "B1 + B3 + n40, main B3". */
 @Composable
 internal fun comboName(c: Combo): String {
-    val base = if (c.sa) stringResource(R.string.combo_sa, c.label) else c.label
-    return c.main?.let { stringResource(R.string.combo_main_name, base, "B${it.band}") } ?: base
+    val base = when {
+        c.sa -> stringResource(R.string.combo_sa, c.label)
+        c.nr.isEmpty() -> stringResource(R.string.combo_4g_only, c.label)
+        else -> c.label
+    }
+    return c.main?.let { stringResource(R.string.combo_main_name, base, mainName(it)) } ?: base
 }
+
+private fun mainName(c: LteCell) = "B${c.band} \u00B7 ${c.pci}"
 
 /** Scan for the bands on air, choose among them, then apply a combination or measure them all. */
 @Composable
@@ -120,11 +127,11 @@ private fun Ready(
 ) {
     var lte by remember(state.cells) { mutableStateOf(state.cells.map { it.band }.toSet()) }
     var nr by remember(state.nrNsa, state.nrSa) { mutableStateOf(state.nrNsa + state.nrSa) }
-    var main by remember(state.cells) { mutableStateOf<Int?>(null) }
+    var main by remember(state.cells) { mutableStateOf<LteCell?>(null) }
     var choice by remember { mutableIntStateOf(1) }
     val cells = state.cells.filter { it.band in lte }
     val nsa = nr intersect state.nrNsa
-    val combos = remember(cells, nr, state) { allCombos(cells, nsa, nr intersect state.nrSa) }
+    val combos = remember(cells, nr, state) { allCombos(cells, nsa, nr intersect state.nrSa, state.mains.filter { it.band in lte }) }
     val runs = combos.size + minOf(ComboFinder.REPEATS, combos.size)
     Page {
         Secondary(stringResource(R.string.combo_4g))
@@ -132,7 +139,7 @@ private fun Ready(
             state.cells.forEach { c ->
                 Chip("B${c.band}" + (c.rsrp?.let { "  ${it.toInt()} dBm" } ?: ""), c.band in lte) {
                     lte = if (c.band in lte) lte - c.band else lte + c.band
-                    if (main !in lte) main = null
+                    if (main?.band !in lte) main = null
                 }
             }
         }
@@ -143,13 +150,13 @@ private fun Ready(
         Secondary(stringResource(R.string.combo_main))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
             Chip(stringResource(R.string.combo_main_auto), main == null, radio = true) { main = null }
-            cells.forEach { c -> Chip("B${c.band}", main == c.band, radio = true) { main = c.band } }
+            state.mains.filter { it.band in lte }.forEach { c -> Chip(mainName(c), main == c, radio = true) { main = c } }
         }
-        if (main != null) Secondary(stringResource(R.string.combo_main_warn))
+        Secondary(stringResource(if (main != null) R.string.combo_main_warn else R.string.combo_main_help))
         Spacer(Modifier.height(8.dp))
-        val picked = Combo(lte, nsa, main = cells.firstOrNull { it.band == main })
+        val picked = Combo(lte, nsa, main = main)
         TextButton(
-            text = if (lte.isEmpty()) stringResource(R.string.combo_pick_4g) else stringResource(R.string.combo_apply, picked.label),
+            text = if (lte.isEmpty()) stringResource(R.string.combo_pick_4g) else stringResource(R.string.combo_apply, if (nsa.isEmpty()) stringResource(R.string.combo_4g_only, picked.label) else picked.label),
             onClick = { onUse(picked) }, enabled = lte.isNotEmpty(), modifier = Modifier.fillMaxWidth()
         )
         Spacer(Modifier.height(4.dp))
@@ -252,7 +259,10 @@ private fun ComboRow(r: ComboResult, selected: Boolean, best: Boolean, onPick: (
                 Failure.REJECTED -> stringResource(R.string.finder_rejected)
                 Failure.NO_SERVICE -> stringResource(R.string.finder_no_service)
                 Failure.DOWNLOAD -> stringResource(R.string.finder_download_failed, r.detail.orEmpty())
-                null -> r.aggregate?.let { stringResource(R.string.combo_used, "${it.bands} (${aggregateText(it)})") }.orEmpty()
+                null -> r.aggregate?.let {
+                    stringResource(R.string.combo_used, "${it.bands} (${aggregateText(it)})") +
+                        if (it.ready.isEmpty()) "" else "\n" + stringResource(R.string.combo_ready, it.ready)
+                }.orEmpty()
             }
             if (detail.isNotEmpty()) Secondary(detail)
         }

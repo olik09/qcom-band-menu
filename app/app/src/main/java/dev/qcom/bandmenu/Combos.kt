@@ -40,11 +40,12 @@ private const val MAX_BANDS = 8
 
 /**
  * Everything to test. First all bands at once, left to the phone and then with
- * each LTE band made the primary in turn (the network may add more to one than
- * to another); then every smaller choice of LTE bands with every choice of NR
+ * each of [mains] made the primary in turn with 5G (cells of the same band
+ * differ too: one site gave B28 + n40, its neighbour B28 + B3 + B3 + n40), and
+ * without 5G each band's strongest; then every smaller choice of LTE bands with every choice of NR
  * bands, LTE alone, and NR alone where the network offers it ([nrSa]).
  */
-fun allCombos(cells: List<LteCell>, nrNsa: Set<Int>, nrSa: Set<Int>): List<Combo> {
+fun allCombos(cells: List<LteCell>, nrNsa: Set<Int>, nrSa: Set<Int>, mains: List<LteCell> = cells): List<Combo> {
     val byBand = cells.sortedBy { it.band }.take(MAX_BANDS)
     val lte = subsets(byBand.map { it.band }).reversed()
     val nr = subsets(nrNsa.sorted().take(MAX_BANDS)).reversed()
@@ -52,7 +53,8 @@ fun allCombos(cells: List<LteCell>, nrNsa: Set<Int>, nrSa: Set<Int>): List<Combo
         for (n in nr.take(1) + listOf(emptySet())) {
             if (byBand.size > 1) {
                 add(Combo(lte.first(), n))
-                byBand.forEach { add(Combo(lte.first(), n, main = it)) }
+                val allowed = if (n.isEmpty()) byBand else mains.filter { it.band in lte.first() }.sortedBy { it.band }
+                allowed.forEach { add(Combo(lte.first(), n, main = it)) }
             }
         }
         for (n in nr + listOf(emptySet())) lte.forEach { add(Combo(it, n)) }
@@ -84,8 +86,15 @@ fun primaryLteBand(s: NetworkSnapshot): Int? {
     return bandNumber(c.band, "B") ?: lteBandForEarfcn(channel(c).toInt())
 }
 
-/** The LTE cells in [s], serving and neighbour, the strongest of each band. */
-fun lteCells(s: NetworkSnapshot): List<LteCell> {
+/** The LTE primary cell, null when not on LTE or NSA. */
+fun primaryLteCell(s: NetworkSnapshot): LteCell? {
+    if (s.mode != ServiceMode.LTE && s.mode != ServiceMode.NR_NSA) return null
+    val c = s.carrierGroups.firstOrNull()?.carriers?.firstOrNull() ?: s.endc?.carriers?.firstOrNull() ?: return null
+    return cell(channel(c), c.pci, c.rsrp)
+}
+
+/** Every LTE cell in [s] that could be a primary: serving ones, then neighbours strong enough. */
+fun allLteCells(s: NetworkSnapshot): List<LteCell> {
     val serving = (s.endc ?: s.carrierGroups.firstOrNull())?.carriers.orEmpty().takeIf { s.mode == ServiceMode.LTE || s.mode == ServiceMode.NR_NSA }.orEmpty()
         .filter { it.band?.startsWith("n") != true && it.role != "SCG" && it.nr == null }
         .mapNotNull { c -> cell(channel(c), c.pci, c.rsrp) }
@@ -94,10 +103,21 @@ fun lteCells(s: NetworkSnapshot): List<LteCell> {
         // Weaker than this the phone couldn't hold it as its primary.
         if (rsrp == null || rsrp < -120) null else cell(n.channel, n.id.toIntOrNull(), rsrp)
     }
-    // Serving cells win over stronger neighbours: those are known to work.
-    val mine = strongest(serving)
-    return (mine + strongest(near).filter { n -> mine.none { it.band == n.band } }).sortedBy { it.band }
+    return (serving + near).distinctBy { it.earfcn to it.pci }
 }
+
+/** The LTE cells in [s], one per band: the serving one where there is one (known to work), else the strongest neighbour. */
+fun lteCells(s: NetworkSnapshot): List<LteCell> {
+    val servingKeys = (s.endc ?: s.carrierGroups.firstOrNull())?.carriers.orEmpty().map { channel(it).toInt() to it.pci }.toSet()
+    val (mine, near) = allLteCells(s).partition { (it.earfcn to it.pci) in servingKeys }
+    val best = strongest(mine)
+    return (best + strongest(near).filter { n -> best.none { it.band == n.band } }).sortedBy { it.band }
+}
+
+/** The strongest [perBand] cells of each band, by band, to try as the primary. */
+fun mainCandidates(cells: Collection<LteCell>, perBand: Int): List<LteCell> =
+    cells.groupBy { it.earfcn to it.pci }.map { (_, same) -> same.maxBy { it.rsrp ?: -200.0 } }
+        .groupBy { it.band }.toSortedMap().flatMap { (_, same) -> same.sortedByDescending { it.rsrp ?: -200.0 }.take(perBand) }
 
 /** The best cell of each band. */
 fun strongest(cells: List<LteCell>): List<LteCell> =

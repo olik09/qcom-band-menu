@@ -2541,7 +2541,19 @@ en = 5G bands
 en = No 5G band found here
 
 [combo.main]
-en = Main 4G band
+en = Main 4G cell
+
+[combo.main_help]
+en = Cells of the same band can add different bands. The number is the cell's PCI.
+
+[combo.4g_only]
+en = {bands} (4G only, 5G off)
+
+[combo.ready]
+en = Ready, idle now: {bands}
+
+[agg.in_use]
+en = {total} · {bands}
 
 [combo.main_auto]
 en = Automatic
