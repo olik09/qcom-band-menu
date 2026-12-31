@@ -428,8 +428,42 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
     }
 
     /** The main cell a chosen combination locked, so that choosing other bands later can release it; null = none. */
-    fun rememberMain(sim: Int, cell: LteCellLockEntry?) =
-        prefs.edit().apply { if (cell == null) remove(mainKey(sim)) else putString(mainKey(sim), "${cell.earfcn}:${cell.pci}") }.apply()
+    fun rememberMain(sim: Int, cell: LteCellLockEntry?, nrArfcn: Long? = null) = prefs.edit().apply {
+        if (cell == null) remove(mainKey(sim)) else putString(mainKey(sim), "${cell.earfcn}:${cell.pci}")
+        if (nrArfcn == null) remove(nrMainKey(sim)) else putLong(nrMainKey(sim), nrArfcn)
+    }.apply()
+
+    /** Locks NR to [want], the cell if its PCI is known and else the frequency; null removes a lock in [have]. */
+    suspend fun lockNr(want: PlanCell?, have: NrCellLockState): String? {
+        if (want == null && !have.active) return null
+        return sendNr {
+            val scs = want?.scsKhz ?: 30
+            when {
+                want == null -> daemon.nrCellLockClear()
+                want.pci != null && want.band != null -> daemon.nrCellLockPciSet(want.channel.toInt(), want.pci, scs, want.band)
+                else -> daemon.nrCellLockArfcnSet(want.channel.toInt(), scs)
+            }
+        }
+    }
+
+    /** Puts a single-cell or frequency lock back; other kinds can't be read back whole. */
+    suspend fun relockNr(old: NrCellLockState): String? {
+        if (!old.active) return null
+        val pci = old.pciLock?.takeIf { old.type == "pci" }
+        val freq = old.arfcnLock?.firstOrNull()?.takeIf { old.type == "arfcn" }
+        return when {
+            pci != null -> pci.bands.firstOrNull()?.let { b -> sendNr { daemon.nrCellLockPciSet(pci.arfcn, pci.pci, pci.scsKhz, b) } } ?: "band"
+            freq != null -> sendNr { daemon.nrCellLockArfcnSet(freq.arfcn, freq.scsKhz) }
+            else -> old.type
+        }
+    }
+
+    private suspend fun sendNr(send: () -> org.json.JSONObject): String? = withContext(Dispatchers.IO) {
+        try {
+            val r = JsonStateParser.parseResponse(send())
+            if (r.ok) null else r.error?.message ?: "5G cell lock"
+        } catch (e: Exception) { e.message ?: e.javaClass.simpleName }
+    }
 
     /**
      * Releases that lock, if it is still the one in place. It belongs to the
@@ -437,16 +471,18 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
      * on the Cell-Lock page is left alone.
      */
     suspend fun dropMain(sim: Int) {
-        val mine = prefs.getString(mainKey(sim), null) ?: return
+        val lte = prefs.getString(mainKey(sim), null)
+        val nr = prefs.getLong(nrMainKey(sim), 0L)
+        if (lte == null && nr == 0L) return
         val now = read(sim) ?: return
+        var error: String? = null
         val locks = now.locks.lte.locks
-        if (locks.singleOrNull()?.let { "${it.earfcn}:${it.pci}" } == mine) {
-            val error = lockLte(emptyList(), locks)
-            AppLog.i(TAG, "SIM $sim: main cell lock $mine released${error?.let { ", failed: $it" } ?: ""}")
-            if (error != null) return
-            read(sim)?.let(::publish)
-        }
-        rememberMain(sim, null)
+        if (lte != null && locks.singleOrNull()?.let { "${it.earfcn}:${it.pci}" } == lte) error = lockLte(emptyList(), locks)
+        val held = now.locks.nr.takeIf { it.active }?.let { l -> (l.pciLock?.takeIf { it.arfcn > 0 }?.arfcn ?: l.arfcnLock?.firstOrNull()?.arfcn)?.toLong() }
+        if (nr != 0L && held == nr) error = lockNr(null, now.locks.nr) ?: error
+        AppLog.i(TAG, "SIM $sim: chosen main cells released (4G $lte, 5G $nr)${error?.let { ", failed: $it" } ?: ""}")
+        read(sim)?.let(::publish)
+        if (error == null) rememberMain(sim, null)
     }
 
     fun publish(r: Reading) { _changed.tryEmit(r) }
@@ -485,7 +521,7 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
          * Hosting companies' speed-test files, from near Saudi Arabia outwards.
          * About 1 GB each, so a test takes a few requests, not hundreds.
          */
-        private val SERVERS = listOf(
+        val SERVERS = listOf(
             "https://speedtest.dx1.bamboozle.me/1gb.bin", // Dubai
             "https://bom-in-ping.vultr.com/vultr.com.1000MB.bin", // Mumbai
             "https://del-in-ping.vultr.com/vultr.com.1000MB.bin", // Delhi
@@ -507,6 +543,7 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
         val DATA_MODES = setOf(ServiceMode.LTE, ServiceMode.NR_NSA, ServiceMode.NR_SA)
 
         private fun key(sim: Int) = "original_sim$sim"
+        private fun nrMainKey(sim: Int) = "nr_main_sim$sim"
         private fun mainKey(sim: Int) = "main_cell_sim$sim"
         private fun lockKey(sim: Int) = "original_lock_sim$sim"
         private fun elapsedMs(t0: Long) = (System.nanoTime() - t0) / 1_000_000

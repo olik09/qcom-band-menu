@@ -288,7 +288,7 @@ private fun StopButton(enabled: Boolean, onClick: () -> Unit) =
     TextButton(text = stringResource(R.string.finder_stop), onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth())
 
 @Composable
-private fun Chip(text: String, on: Boolean, radio: Boolean = false, onClick: () -> Unit) {
+internal fun Chip(text: String, on: Boolean, radio: Boolean = false, onClick: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
     val color = if (on) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary
     Box(

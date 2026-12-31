@@ -160,7 +160,7 @@ private fun bandName(c: Carrier): String? = c.band?.takeIf { it != "–" && it !
 
 /** Switched on, or with data in the last window: DIAG gives the state of one
  *  moment, and a secondary goes off and on many times during a download. */
-private fun inUse(c: Carrier) = c.state != "Configured" || (c.diag?.transportBlocks ?: 0) > 0
+internal fun inUse(c: Carrier) = c.state != "Configured" || (c.diag?.transportBlocks ?: 0) > 0
 
 /**
  * The daemon commands that take the modem from [current] to [target], in the

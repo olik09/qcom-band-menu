@@ -1267,6 +1267,7 @@ class MainActivity : ComponentActivity() {
                     },
                     speedFinder = daemonHolder.speedFinder,
                     comboFinder = daemonHolder.comboFinder,
+                    cellPlanner = daemonHolder.cellPlanner,
                     speedEngine = daemonHolder.speedEngine,
                     earfcnOnlyLocked = earfcnOnlyLocks.keys,
                     restoringStock = daemonHolder.restoringStock.value,

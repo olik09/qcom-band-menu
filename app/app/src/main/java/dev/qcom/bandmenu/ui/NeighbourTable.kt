@@ -3,14 +3,17 @@ package dev.qcom.bandmenu.ui
 import androidx.compose.ui.res.stringResource
 import dev.qcom.bandmenu.R
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +49,8 @@ internal fun NeighbourTable(
     rows: List<LockTarget>,
     lockOf: (LockTarget) -> LockKind = { LockKind.NONE },
     onTap: ((LockTarget, CellTap) -> Unit)? = null,
+    /** A chosen row's role ("P", "S1"), shown under its band. */
+    roleOf: (LockTarget) -> String? = { null },
     /** Taller rows with bigger values: the Cell-Lock page's list is tapped,
      *  the Network page's is read. */
     roomy: Boolean = false
@@ -121,12 +126,20 @@ internal fun NeighbourTable(
                     )
                 },
                 {
-                    Text(
-                        t.band?.label ?: "\u2013",
-                        style = valueStyle,
-                        color = if (t.band == null) grey else bandColor(t.band.label) ?: MiuixTheme.colorScheme.onBackground,
-                        maxLines = 1
-                    )
+                    val role = roleOf(t)
+                    Column {
+                        Text(
+                            t.band?.label ?: "\u2013",
+                            style = valueStyle,
+                            color = if (t.band == null) grey else bandColor(t.band.label) ?: MiuixTheme.colorScheme.onBackground,
+                            maxLines = 1
+                        )
+                        if (role != null) Text(
+                            role, style = MiuixTheme.textStyles.footnote1, maxLines = 1,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = MiuixTheme.colorScheme.onPrimary,
+                            modifier = Modifier.background(MiuixTheme.colorScheme.primary, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
                 },
                 if (beams) ({ Text(t.beam?.toString() ?: "\u2013", style = valueStyle, maxLines = 1,
                     color = if (t.beam == null) grey else MiuixTheme.colorScheme.onBackground) }) else null,

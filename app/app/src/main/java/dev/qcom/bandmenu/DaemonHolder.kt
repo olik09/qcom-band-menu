@@ -41,6 +41,8 @@ class DaemonHolder(
     val speedFinder = SpeedFinder(speedEngine, modemLock, viewModelScope)
     /** Measures every combination of the bands on air (Bands page). */
     val comboFinder = ComboFinder(speedEngine, modemLock, viewModelScope)
+    /** Primary and secondary cells chosen together (Cell-Lock page). */
+    val cellPlanner = CellPlanner(speedEngine, modemLock, viewModelScope)
 
     val stockRestore = StockRestore(daemonManager, diagClient)
     val restoringStock = mutableStateOf(false)

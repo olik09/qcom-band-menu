@@ -1,0 +1,114 @@
+package dev.qcom.bandmenu
+
+import dev.qcom.bandmenu.network.LockTarget
+import dev.qcom.bandmenu.network.NetworkSnapshot
+import dev.qcom.bandmenu.network.Rat
+import dev.qcom.bandmenu.network.SeenNrArfcn
+import dev.qcom.bandmenu.network.ServiceMode
+import dev.qcom.bandmenu.network.lteBandForEarfcn
+import dev.qcom.bandmenu.network.nrBandForArfcn
+import dev.qcom.bandmenu.network.nrBandsForArfcn
+import dev.qcom.bandmenu.network.nrLockScs
+import dev.qcom.bandmenu.network.servingLockTargets
+
+/*
+ * Several cells chosen together on the Cell-Lock page, each with a role. What
+ * the phone can enforce differs by role: a primary is a cell lock; a secondary
+ * can only be allowed, by leaving its band on, because the network picks the
+ * secondaries. So the plan is applied as far as it goes and then checked
+ * against what is really in use ([checkPlan]).
+ */
+
+/** One chosen row. [pci] null = the modem gave none (an NR secondary). */
+data class PlanCell(val rat: Rat, val channel: Long, val pci: Int?, val band: Int?, val scsKhz: Int? = null) {
+    fun same(o: PlanCell) = rat == o.rat && channel == o.channel && pci == o.pci
+    val label: String get() = (if (rat == Rat.NR) "n" else "B") + (band ?: "?") + (pci?.let { " \u00B7 $it" } ?: "")
+}
+
+/** [t] as a choice; null for a RAT that can't be combined. */
+fun planCell(t: LockTarget, seen: List<SeenNrArfcn>, nrHardware: Set<Int>): PlanCell? = when (t.rat) {
+    Rat.LTE -> PlanCell(Rat.LTE, t.channel, t.id.toIntOrNull(), t.band?.number ?: lteBandForEarfcn(t.channel.toInt()))
+    Rat.NR -> PlanCell(Rat.NR, t.channel, t.id.toIntOrNull(), t.band?.number ?: nrBandForArfcn(t.channel, nrHardware),
+        nrLockScs(t.channel, seen, nrHardware) ?: t.scsKhz)
+    else -> null
+}
+
+/** The first of each list is the primary, the rest are its secondaries in order. */
+data class CellPlan(val lte: List<PlanCell> = emptyList(), val nr: List<PlanCell> = emptyList()) {
+    val isEmpty get() = lte.isEmpty() && nr.isEmpty()
+    val cells get() = lte + nr
+
+    private fun edit(rat: Rat, change: (List<PlanCell>) -> List<PlanCell>) =
+        if (rat == Rat.LTE) copy(lte = change(lte)) else copy(nr = change(nr))
+
+    /** Adds [c] as the last one of its RAT, or takes it out. */
+    fun toggle(c: PlanCell) = edit(c.rat) { l -> if (l.any { it.same(c) }) l.filterNot { it.same(c) } else l + c }
+
+    /** Moves [c] to the front. */
+    fun primary(c: PlanCell) = edit(c.rat) { l -> l.filter { it.same(c) } + l.filterNot { it.same(c) } }
+
+    /** "P", "S1", "S2"...; null when not chosen. */
+    fun role(c: PlanCell): String? = (if (c.rat == Rat.LTE) lte else nr).indexOfFirst { it.same(c) }
+        .let { if (it < 0) null else if (it == 0) "P" else "S$it" }
+
+    val lteBands: Set<Int> get() = lte.mapNotNull { it.band }.toSet()
+
+    /** Every band a chosen frequency can belong to: 3.6 GHz is n77 and n78, and
+     *  the modem uses it under one of the two without saying which. */
+    fun nrBands(hardware: Set<Int>): Set<Int> = nr.flatMap { nrBandsForArfcn(it.channel, hardware) }.filter { it in hardware }.toSet()
+
+    /** The bands to set on top of [current]. Without 4G rows the 4G bands stay; without 5G rows 5G is off. */
+    fun state(current: SimState, m: ModemTraits): SimState = comboState(
+        Combo(lteBands.ifEmpty { current.lteBands }, nrBands(m.hardware.nr)), current, m.independentNr
+    )
+}
+
+/** A carrier as one reading has it. */
+private class Used(val rat: Rat, val channel: Long, val pci: Int?, val band: Int?, val primary: Boolean, val active: Boolean)
+
+private fun usedIn(s: NetworkSnapshot): List<Used> {
+    val rows = servingLockTargets(s)
+    val carriers = s.endc?.carriers ?: s.carrierGroups.filter { it.table }.flatMap { it.carriers }
+    val first = mutableSetOf<Rat>()
+    return rows.map { t ->
+        // The tables' order: each RAT's primary comes first.
+        val c = carriers.firstOrNull { it.channel.substringBefore(' ').toLongOrNull() == t.channel && (it.pci == null || it.pci.toString() == t.id) }
+        Used(t.rat, t.channel, t.id.toIntOrNull(), t.band?.number, primary = first.add(t.rat), active = c == null || inUse(c))
+    }
+}
+
+enum class PlanStatus {
+    /** In use in the role chosen. */
+    ACTIVE,
+    /** Set up by the network, idle at the time. */
+    READY,
+    /** In use, but not as the primary it was chosen to be. */
+    OTHER_ROLE,
+    /** Its band is in use on another frequency. */
+    OTHER_CHANNEL,
+    MISSING
+}
+
+data class PlanCheck(val status: Map<PlanCell, PlanStatus>, /** Every chosen cell was there in one reading. */ val together: Boolean)
+
+/** What came of [plan], from readings taken during a download: secondaries come and go, so the best of each counts. */
+fun checkPlan(plan: CellPlan, readings: List<NetworkSnapshot>): PlanCheck {
+    fun status(c: PlanCell, primary: Boolean, used: List<Used>): PlanStatus {
+        val mine = used.filter { it.rat == c.rat }
+        // A secondary's PCI is the network's choice; the primary has to be the very cell.
+        val hit = mine.firstOrNull { it.channel == c.channel && (!primary || c.pci == null || it.pci == c.pci) && (!primary || it.primary) }
+        return when {
+            hit != null -> if (hit.active) PlanStatus.ACTIVE else PlanStatus.READY
+            primary && mine.any { it.channel == c.channel && (c.pci == null || it.pci == null || it.pci == c.pci) } -> PlanStatus.OTHER_ROLE
+            mine.any { it.channel != c.channel && it.band != null && it.band == c.band } -> PlanStatus.OTHER_CHANNEL
+            else -> PlanStatus.MISSING
+        }
+    }
+    val rounds = readings.filter { it.mode in setOf(ServiceMode.LTE, ServiceMode.NR_NSA, ServiceMode.NR_SA) }.map(::usedIn).map { used ->
+        plan.lte.mapIndexed { i, c -> c to status(c, i == 0, used) }.toMap() + plan.nr.mapIndexed { i, c -> c to status(c, i == 0, used) }
+    }
+    return PlanCheck(
+        status = plan.cells.associateWith { c -> rounds.minOfOrNull { it.getValue(c) } ?: PlanStatus.MISSING },
+        together = rounds.any { r -> r.isNotEmpty() && r.values.all { it == PlanStatus.ACTIVE || it == PlanStatus.READY } }
+    )
+}

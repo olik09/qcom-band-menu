@@ -61,6 +61,10 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawPlainBackdrop
 import com.kyant.backdrop.effects.blur
 import dev.qcom.bandmenu.CellLockState
+import dev.qcom.bandmenu.CellPlan
+import dev.qcom.bandmenu.CellPlanner
+import dev.qcom.bandmenu.ModemTraits
+import dev.qcom.bandmenu.planCell
 import dev.qcom.bandmenu.ModemState
 import dev.qcom.bandmenu.PlmnLockState
 import dev.qcom.bandmenu.network.LockRequest
@@ -139,6 +143,11 @@ private data class LabelOverride(val text: String, val color: Color)
 
 @Composable
 fun CellLockScreen(
+    /** "Several": primary and secondary cells chosen together. */
+    planner: CellPlanner,
+    nrIndependentSupported: Boolean,
+    nrModeSettable: Boolean,
+    activeDataSlot: Int?,
     modemState: ModemState?,
     isLoading: Boolean,
     isRefreshing: Boolean,
@@ -202,6 +211,8 @@ fun CellLockScreen(
     // page stops and the table keeps the reading it had (the Network page's
     // own padlock is separate).
     var frozen by rememberSaveable { mutableStateOf(false) }
+    var several by rememberSaveable { mutableStateOf(false) }
+    val planState by planner.state.collectAsState()
     var frozenSnaps by remember { mutableStateOf<Map<Int, NetworkSnapshot>>(emptyMap()) }
     fun liveSnapshot(slot: Int): NetworkSnapshot? =
         live.lastBySim[slot + 1]?.snapshot ?: live.snapshot?.takeIf { it.sim == slot + 1 }
@@ -343,6 +354,15 @@ fun CellLockScreen(
                                         cellLockState = cellLock,
                                         seenNrArfcns = live.nrArfcnsBySim[slot + 1].orEmpty(),
                                         nrHardwareBands = modemState.hardware.nr,
+                                        several = several,
+                                        onSeveral = { several = it },
+                                        planState = planState.takeIf { it.sim == slot + 1 } ?: CellPlanner.State(sim = slot + 1),
+                                        onPlan = { change -> planner.edit(slot + 1, change) },
+                                        onPlanApply = {
+                                            planner.apply(slot + 1, ModemTraits(modemState.hardware, nrIndependentSupported, nrModeSettable),
+                                                measurable = activeDataSlot == null || activeDataSlot == slot)
+                                        },
+                                        onPlanUndo = { planner.undo(slot + 1, ModemTraits(modemState.hardware, nrIndependentSupported, nrModeSettable)) },
                                         onLock = lock@{ request ->
                                             hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
                                             val (index, input) = request.args()
@@ -1337,6 +1357,13 @@ private fun CellLockTable(
     cellLockState: CellLockState?,
     seenNrArfcns: List<SeenNrArfcn>,
     nrHardwareBands: Set<Int>,
+    /** Taps choose cells and roles instead of locking one. */
+    several: Boolean,
+    onSeveral: (Boolean) -> Unit,
+    planState: CellPlanner.State,
+    onPlan: ((CellPlan) -> CellPlan) -> Unit,
+    onPlanApply: () -> Unit,
+    onPlanUndo: () -> Unit,
     onLock: (LockRequest) -> Unit,
     onUnlock: (Rat) -> Unit
 ) {
@@ -1351,6 +1378,20 @@ private fun CellLockTable(
             )
         }
     }
+    TabRowWithContour(
+        tabs = listOf(stringResource(R.string.plan_one), stringResource(R.string.plan_several)),
+        selectedTabIndex = if (several) 1 else 0,
+        onTabSelected = { onSeveral(it == 1) },
+        modifier = Modifier.fillMaxWidth()
+    )
+    Spacer(modifier = Modifier.height(8.dp))
+    if (several) CellPlanCard(
+        state = planState,
+        onPrimary = { c -> onPlan { it.primary(c) } },
+        onClear = { onPlan { CellPlan() } },
+        onApply = onPlanApply,
+        onUndo = onPlanUndo
+    )
     if (snapshot == null) {
         // No round yet for this SIM (first open, held before one came, or a
         // SIM the daemon can't read).
@@ -1409,6 +1450,13 @@ private fun CellLockTable(
     }
 
     fun tap(t: LockTarget, part: CellTap) {
+        if (several) {
+            planCell(t, seenNrArfcns, nrHardwareBands)?.let { c ->
+                hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
+                onPlan { it.toggle(c) }
+            }
+            return
+        }
         // A locked row releases on a tap wherever it lands.
         if (t.lockKindIn(cellLockState) != LockKind.NONE) {
             hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
@@ -1446,6 +1494,7 @@ private fun CellLockTable(
                     rows = cardRows,
                     lockOf = { it.lockKindIn(cellLockState) },
                     onTap = { t, part -> tap(t, part) },
+                    roleOf = { t -> if (several) planCell(t, seenNrArfcns, nrHardwareBands)?.let(planState.plan::role) else null },
                     roomy = true
                 )
                 // Easily taken for the other bands being off.

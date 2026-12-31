@@ -102,6 +102,8 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
         _opening.value = true
         job = scope.launch {
             try { modemLock.withLock {
+                // A 5G main cell chosen earlier may be on a band this leaves out.
+                engine.dropMain(sim)
                 val now = engine.read(sim)
                 val error = if (now == null) "SIM $sim" else set(sim, modem, combo, now.state, now.locks.lte.locks)
                 val main = combo.main?.takeIf { error == null }?.let { LteCellLockEntry(pci = it.pci, earfcn = it.earfcn) }

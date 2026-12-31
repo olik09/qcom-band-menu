@@ -2630,3 +2630,68 @@ en = The network never turned on all the 4G bands together with 5G during this t
 [combo.back]
 en = Back to bands
 
+# ── Several cells with roles (Cell-Lock page) ──
+
+[plan.one]
+en = One cell
+
+[plan.several]
+en = Several
+
+[plan.help]
+en = Tap cells below to combine them. The first 4G and the first 5G cell become the primary (P), the others secondary (S1, S2…). Tap a chosen cell again to remove it.
+
+[plan.4g]
+en = 4G, tap one to make it primary
+
+[plan.5g]
+en = 5G, tap one to make it primary
+
+[plan.no_4g]
+en = none chosen, 4G bands stay as they are
+
+[plan.no_5g]
+en = none chosen, 5G will be off
+
+[plan.limits]
+en = Primaries are locked. Secondaries are allowed, but the network decides which it adds and in what order.
+
+[plan.applying]
+en = Applying and moving to the primary cell…
+
+[plan.checking]
+en = Checking with a short download…
+
+[plan.all]
+en = All chosen cells are working together
+
+[plan.not_all]
+en = Not all of them came together
+
+[plan.no_data]
+en = No mobile data with this choice. Tap Undo to go back.
+
+[plan.active]
+en = In use
+
+[plan.ready]
+en = Ready, idle
+
+[plan.other_role]
+en = In use, not as primary
+
+[plan.other_channel]
+en = Band in use on another channel
+
+[plan.missing]
+en = Not added by the network
+
+[plan.apply]
+en = Apply
+
+[plan.clear]
+en = Clear
+
+[plan.undo]
+en = Undo
+

@@ -78,6 +78,7 @@ fun MainScreen(
     /** Bands page: the aggregation presets' speed test. */
     speedFinder: dev.qcom.bandmenu.SpeedFinder,
     comboFinder: dev.qcom.bandmenu.ComboFinder,
+    cellPlanner: dev.qcom.bandmenu.CellPlanner,
     speedEngine: dev.qcom.bandmenu.SpeedEngine,
     /** SIMs (1, 2) with an EARFCN-only lock, as far as it was read. */
     earfcnOnlyLocked: Set<Int> = emptySet(),
@@ -266,6 +267,10 @@ fun MainScreen(
                             backdrop = backdrop
                         )
                         2 -> CellLockScreen(
+                            planner = cellPlanner,
+                            nrIndependentSupported = nrIndependentSupported == true,
+                            nrModeSettable = nrModeSettable,
+                            activeDataSlot = activeDataSlot,
                             modemState = modemState,
                             isLoading = isLoading,
                             isRefreshing = cellLockRefreshing,

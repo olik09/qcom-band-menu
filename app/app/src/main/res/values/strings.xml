@@ -393,6 +393,27 @@
     <string name="combo_runs">Runs: %1$s</string>
     <string name="combo_never_full">The network never turned on all the 4G bands together with 5G during this test.</string>
     <string name="combo_back">Back to bands</string>
+    <string name="plan_one">One cell</string>
+    <string name="plan_several">Several</string>
+    <string name="plan_help">Tap cells below to combine them. The first 4G and the first 5G cell become the primary (P), the others secondary (S1, S2…). Tap a chosen cell again to remove it.</string>
+    <string name="plan_4g">4G, tap one to make it primary</string>
+    <string name="plan_5g">5G, tap one to make it primary</string>
+    <string name="plan_no_4g">none chosen, 4G bands stay as they are</string>
+    <string name="plan_no_5g">none chosen, 5G will be off</string>
+    <string name="plan_limits">Primaries are locked. Secondaries are allowed, but the network decides which it adds and in what order.</string>
+    <string name="plan_applying">Applying and moving to the primary cell…</string>
+    <string name="plan_checking">Checking with a short download…</string>
+    <string name="plan_all">All chosen cells are working together</string>
+    <string name="plan_not_all">Not all of them came together</string>
+    <string name="plan_no_data">No mobile data with this choice. Tap Undo to go back.</string>
+    <string name="plan_active">In use</string>
+    <string name="plan_ready">Ready, idle</string>
+    <string name="plan_other_role">In use, not as primary</string>
+    <string name="plan_other_channel">Band in use on another channel</string>
+    <string name="plan_missing">Not added by the network</string>
+    <string name="plan_apply">Apply</string>
+    <string name="plan_clear">Clear</string>
+    <string name="plan_undo">Undo</string>
     <string-array name="supported_language_tags">
         <item>en</item>
         <item>th</item>
