@@ -183,12 +183,16 @@ fun nrLockScs(arfcn: Long, seen: List<SeenNrArfcn>, supported: Set<Int> = emptyS
 
 private fun Carrier.asServingTarget(primaries: List<LockTarget>): LockTarget? {
     val ch = channel.substringBefore(' ').toLongOrNull() ?: return null
-    val isNr = nr != null || band?.startsWith("n") == true
+    // An NR carrier the modem hasn't named a band for has none here: its role or
+    // a channel no LTE band has tells it apart (else it got an LTE lock command).
+    val isNr = nr != null || band?.startsWith("n") == true || role == "SCG" ||
+        (band?.startsWith("B") != true && lteBandForEarfcn(ch.toInt()) == null)
     val rat = if (isNr) Rat.NR else Rat.LTE
     primaries.firstOrNull { it.rat == rat && it.channel == ch && it.id == pci?.toString() }?.let { return it }
     val bandNumber = nr?.band?.takeIf { it > 0 } ?: band?.drop(1)?.toIntOrNull()
-    val bandOf = bandNumber?.let { Band(rat, it, (if (isNr) "n" else "B") + it) }
-    val scs = if (isNr) nr?.scsKhz ?: nrDefaultScsKhz(bandNumber) else null
+    // For show only when derived from the channel, as the neighbour rows' is; the lock below doesn't use it.
+    val bandOf = (bandNumber ?: if (isNr) nrBandForArfcn(ch) else null)?.let { Band(rat, it, (if (isNr) "n" else "B") + it) }
+    val scs = if (isNr) nr?.scsKhz ?: (if (bandNumber == null) nrLockScs(ch, emptyList()) else null) ?: nrDefaultScsKhz(bandNumber) else null
     val lock = when {
         !isNr -> pci?.let { LockRequest.LteCell(ch, it) }
         pci != null && bandNumber != null -> LockRequest.NrCell(ch, pci, scs!!, bandNumber)

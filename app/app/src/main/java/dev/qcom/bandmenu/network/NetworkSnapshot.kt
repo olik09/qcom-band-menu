@@ -180,12 +180,12 @@ class SnapshotBuilder(
 ) {
 
     /**
-     * An NR band derived from the NR-ARFCN. In DIAG mode an ARFCN two bands
-     * share (n77/n78, n38/n41, n5/n26) gives none, so the band shows "–"
-     * until the modem names it (B825, B823, RRC); one that only one band
-     * covers is shown at once.
+     * An NR band derived from the NR-ARFCN; one that two bands share
+     * (n77/n78, n38/n41, n5/n26) gives both, "n77/78", until the modem names
+     * it (B825, B823, RRC). Some modems never do (X85: those logs' versions
+     * aren't decoded yet), and "–" there hid a whole 5G carrier.
      */
-    private fun nrBandFromArfcn(arfcn: Long): String? = nrBandLabelForArfcn(arfcn, nrHardwareBands, pairs = !diagMode)
+    private fun nrBandFromArfcn(arfcn: Long): String? = nrBandLabelForArfcn(arfcn, nrHardwareBands)
 
     private inline fun <T> decode(key: String, block: (QmiFrame) -> T): T? {
         val r = reads[key] as? ReadOutcome.Ok ?: return null

@@ -43,4 +43,18 @@ class ServingLockTargetsTest {
         // n78 without a reported SCS: the band's usual 30 kHz.
         assertEquals(LockRequest.NrCell(630000, 300, 30, 78), rows[1].lock)
     }
+
+    @Test
+    fun unnamedNrRowIsNotAnLteCell() {
+        // 3.6 GHz, in n77 and n78: DIAG leaves the band out until the modem names it.
+        val endc = CarrierGroup("ENDC", "", listOf(
+            Carrier("MCG", "B3", "1279", 15.0, "Primary", 256),
+            Carrier("SCG", null, "640704", null, "Primary", 855),
+            Carrier("S1", null, "640776", null, "Active", 856)
+        ), table = true, endc = true)
+        val rows = servingLockTargets(snapshot(emptyList(), endc))
+        assertEquals(listOf(Rat.LTE, Rat.NR, Rat.NR), rows.map { it.rat })
+        assertEquals("NARFCN", rows[1].channelLabel)
+        assertEquals("never an LTE lock", LockRequest.NrFrequency(640704, 30), rows[1].lock)
+    }
 }
