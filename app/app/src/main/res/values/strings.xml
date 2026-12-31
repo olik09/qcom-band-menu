@@ -287,7 +287,7 @@
     <string name="rrc_irat">IRAT to LTE</string>
     <string name="agg_title">Aggregation</string>
     <string name="agg_no_limits">Your settings allow every combination</string>
-    <string name="agg_opening">Opening all bands and searching again…</string>
+    <string name="agg_opening">Applying and searching again…</string>
     <string name="agg_opened">All bands open, cell locks off</string>
     <string name="agg_opened_now">All bands open. Now using %1$s</string>
     <string name="lock_one_frequency">While connected, the modem lists only the 4G frequency it is using. Other bands can be on without showing here.</string>
@@ -368,6 +368,11 @@
     <string name="combo_4g_only">%1$s (4G only, 5G off)</string>
     <string name="combo_ready">Ready, idle now: %1$s</string>
     <string name="agg_in_use">%1$s · %2$s</string>
+    <string name="combo_main_held">Applied. The phone is now on %1$s</string>
+    <string name="combo_main_not_held">The lock is set, but the phone is still on %1$s</string>
+    <string name="combo_main_ignored">The phone didn\'t move to the main cells it was locked to, so the rest were skipped. Those rows ran on the cell shown.</string>
+    <string name="combo_ran_on">Main cell: %1$s</string>
+    <string name="combo_ran_elsewhere">Lock not followed, ran on %1$s</string>
     <string name="combo_main_auto">Automatic</string>
     <string name="combo_main_name">%1$s, main %2$s</string>
     <string name="combo_main_warn">This locks the phone to one 4G cell. If you move away you may lose signal: choose Automatic or restore to stock.</string>

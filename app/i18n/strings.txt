@@ -2309,7 +2309,7 @@ en = Aggregation
 en = Your settings allow every combination
 
 [agg.opening]
-en = Opening all bands and searching again…
+en = Applying and searching again…
 
 [agg.opened]
 en = All bands open, cell locks off
@@ -2554,6 +2554,21 @@ en = Ready, idle now: {bands}
 
 [agg.in_use]
 en = {total} · {bands}
+
+[combo.main_held]
+en = Applied. The phone is now on {cell}
+
+[combo.main_not_held]
+en = The lock is set, but the phone is still on {cell}
+
+[combo.main_ignored]
+en = The phone didn't move to the main cells it was locked to, so the rest were skipped. Those rows ran on the cell shown.
+
+[combo.ran_on]
+en = Main cell: {cell}
+
+[combo.ran_elsewhere]
+en = Lock not followed, ran on {cell}
 
 [combo.main_auto]
 en = Automatic

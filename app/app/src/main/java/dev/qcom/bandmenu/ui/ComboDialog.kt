@@ -207,6 +207,10 @@ private fun Results(state: ComboFinder.State, finder: ComboFinder, onDismiss: ()
             Secondary(stringResource(R.string.combo_never_full))
             Spacer(Modifier.height(8.dp))
         }
+        if (state.mainIgnored) {
+            ErrorText(stringResource(R.string.combo_main_ignored))
+            Spacer(Modifier.height(8.dp))
+        }
         rows.forEach { r ->
             ComboRow(r, selected = r.combo == picked, best = r === best,
                 onPick = if (state.running || r.failure == Failure.REJECTED) null else ({ picked = r.combo }))
@@ -265,6 +269,10 @@ private fun ComboRow(r: ComboResult, selected: Boolean, best: Boolean, onPick: (
                 }.orEmpty()
             }
             if (detail.isNotEmpty()) Secondary(detail)
+            r.on?.let {
+                if (r.mainHeld) Secondary(stringResource(R.string.combo_ran_on, mainName(it)))
+                else ErrorText(stringResource(R.string.combo_ran_elsewhere, mainName(it)))
+            }
         }
     }
 }

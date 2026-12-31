@@ -380,6 +380,53 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
         if (before != null && on != null && on != before) lookAround(sim, m)
     }
 
+    /** What [moveTo] came to: whether the phone is on the cell, and the one it is on. */
+    class Moved(val held: Boolean, val on: LteCell?)
+
+    /**
+     * Gets the phone onto the LTE cell it has just been locked to. The lock is
+     * stored at once but only looked at when the phone next picks a cell, so a
+     * connected phone stays where it is (seen: locked to PCI 394, serving on
+     * PCI 256). It is given a moment, then a new attach, then its current band
+     * is taken away briefly, which leaves it nothing but to choose again.
+     * Never on the word of the reply alone: the modem may not follow the lock.
+     */
+    suspend fun moveTo(sim: Int, want: LteCellLockEntry, m: ModemTraits): Moved {
+        var on: LteCell? = null
+        suspend fun there(ms: Long): Boolean {
+            val t0 = System.nanoTime()
+            do {
+                on = monitor.sample(sim)?.let(::primaryLteCell)
+                if (on?.earfcn == want.earfcn && on?.pci == want.pci) {
+                    // Twice in a row: a handover back can follow at once.
+                    delay(1000)
+                    on = monitor.sample(sim)?.let(::primaryLteCell) ?: on
+                    if (on?.earfcn == want.earfcn && on?.pci == want.pci) return true
+                }
+                delay(500)
+            } while (elapsedMs(t0) < ms)
+            return false
+        }
+        if (there(3_000)) return Moved(true, on)
+        withContext(Dispatchers.IO) { runCatching { bind(sim); daemon.reattach() } }
+        if (there(7_000)) return Moved(true, on)
+
+        val now = read(sim)?.state
+        val band = on?.band
+        if (now != null && band != null) {
+            // Every other band the modem has, if this one is all that's allowed.
+            val others = (now.lteBands - band).ifEmpty { m.hardware.lte - band }
+            try {
+                if (others.isNotEmpty() && apply(sim, now.copy(lteBands = others), m) == null) delay(3_000)
+            } finally {
+                withContext(NonCancellable) { if (apply(sim, now, m) != null) apply(sim, now, m) }
+            }
+            if (there(10_000)) return Moved(true, on)
+        }
+        AppLog.w(TAG, "SIM $sim: locked to $want but serving on $on")
+        return Moved(false, on)
+    }
+
     /** The main cell a chosen combination locked, so that choosing other bands later can release it; null = none. */
     fun rememberMain(sim: Int, cell: LteCellLockEntry?) =
         prefs.edit().apply { if (cell == null) remove(mainKey(sim)) else putString(mainKey(sim), "${cell.earfcn}:${cell.pci}") }.apply()

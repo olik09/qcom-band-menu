@@ -159,8 +159,13 @@ data class ComboResult(
     val aggregate: Aggregate? = null,
     val mode: ServiceMode? = null,
     val failure: SpeedFinder.Failure? = null,
-    val detail: String? = null
+    val detail: String? = null,
+    /** The LTE primary it really ran on. */
+    val on: LteCell? = null
 ) {
+    /** False when a main cell was asked for and the phone was on another. */
+    val mainHeld: Boolean get() = combo.main == null || on == null || (on.earfcn == combo.main.earfcn && on.pci == combo.main.pci)
+
     val mbps: Double? get() = if (runs.isEmpty()) null else runs.average()
 
     /** False when 5G was asked for and not given. */
@@ -182,7 +187,8 @@ data class ComboResult(
     /** With a second run of the same combination. A failed run leaves the first as it is. */
     fun plus(o: ComboResult): ComboResult = if (o.runs.isEmpty()) this else {
         val better = (o.runs.max()) > (runs.maxOrNull() ?: 0.0)
-        copy(runs = runs + o.runs, aggregate = if (better) o.aggregate else aggregate, mode = if (better) o.mode else mode, failure = null, detail = null)
+        copy(runs = runs + o.runs, aggregate = if (better) o.aggregate else aggregate, mode = if (better) o.mode else mode, failure = null, detail = null,
+            on = if (better) o.on else on)
     }
 }
 
@@ -197,6 +203,6 @@ fun ranked(results: List<ComboResult>): List<ComboResult> = results.sortedByDesc
 fun bestCombo(results: List<ComboResult>): ComboResult? {
     val top = results.maxOfOrNull { it.mbps ?: 0.0 }?.takeIf { it > 0 } ?: return null
     return results.filter { (it.mbps ?: 0.0) >= top * 0.9 }.maxWithOrNull(
-        compareBy<ComboResult>({ it.reached }, { it.combo.main == null }, { it.combo.size }, { it.mbps!! })
+        compareBy<ComboResult>({ it.reached && it.mainHeld }, { it.combo.main == null }, { it.combo.size }, { it.mbps!! })
     )
 }

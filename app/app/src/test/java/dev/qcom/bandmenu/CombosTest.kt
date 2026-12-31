@@ -176,4 +176,20 @@ class CombosTest {
         assertTrue(res(Combo(setOf(28), setOf(40, 78)), 211.0, "B28 + n77/78 + n40").full)
         assertFalse(res(Combo(setOf(28), setOf(41)), 211.0, "B28 + n77/78").full)
     }
+
+    @Test
+    fun aLockThatWasNotFollowedIsNotCredited() {
+        // As seen: locked to PCI 394 on 1279, serving on 256.
+        val want = LteCell(3, 1279, 394, -107.5)
+        val real = LteCell(3, 1279, 256, -102.4)
+        val combo = Combo(setOf(3), setOf(40, 78), main = want)
+        val elsewhere = res(combo, 211.0, "B3 + n77/78 + n40").copy(on = real)
+        assertFalse(elsewhere.mainHeld)
+        assertTrue("signal differs from the scan's", elsewhere.copy(on = want.copy(rsrp = -99.0)).mainHeld)
+        assertTrue(res(combo.copy(main = null), 1.0, "B3").copy(on = real).mainHeld)
+        // Same speed without the lock: that is the one to recommend.
+        val open = res(combo.copy(main = null), 195.0, "B3 + n77/78 + n40").copy(on = real)
+        assertEquals(open, bestCombo(listOf(elsewhere, open)))
+        assertEquals("the faster run's cell", real, res(combo, 10.0, "B3").copy(on = want).plus(elsewhere).on)
+    }
 }

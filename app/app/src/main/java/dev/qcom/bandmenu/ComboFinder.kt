@@ -40,6 +40,8 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
         val total: Int = 0,
         /** The fastest few are being measured a second time. */
         val repeating: Boolean = false,
+        /** The phone didn't follow the main-cell lock, so the other main cells weren't tried. */
+        val mainIgnored: Boolean = false,
         val liveMbps: Double = 0.0,
         val results: List<ComboResult> = emptyList(),
         val error: SpeedFinder.RunError? = null,
@@ -49,14 +51,15 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
     }
 
     /** What [use] or [openAll] applied. [combo] null = everything open; [error] null when the modem took it. */
-    data class Applied(val sim: Int, val combo: Combo?, val error: String?, /** The carriers in use afterwards. */ val now: Aggregate? = null)
+    data class Applied(val sim: Int, val combo: Combo?, val error: String?, /** The carriers in use afterwards. */ val now: Aggregate? = null,
+        /** Null = no main cell asked for. */ val moved: SpeedEngine.Moved? = null)
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state
     private val _applied = MutableSharedFlow<Applied>(extraBufferCapacity = 2)
     val applied: SharedFlow<Applied> = _applied
     private val _opening = MutableStateFlow(false)
-    /** [openAll] is under way. */
+    /** [openAll] or [use] is under way. */
     val opening: StateFlow<Boolean> = _opening
     private var job: Job? = null
     /** From the scan, reused by the tests that follow it. */
@@ -69,12 +72,18 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
     }
 
     fun test(sim: Int, modem: ModemTraits, combos: List<Combo>, megabytes: Int) = launchRun(sim) {
-        _state.update { it.copy(stage = Stage.TESTING, results = emptyList(), done = 0, total = combos.size, error = null, detail = null, repeating = false) }
+        _state.update { it.copy(stage = Stage.TESTING, results = emptyList(), done = 0, total = combos.size, error = null, detail = null, repeating = false, mainIgnored = false) }
         try {
             session(sim, modem, freshServers = servers.isEmpty()) { original, cellular ->
                 for (combo in combos) {
+                    if (combo.main != null && _state.value.mainIgnored) continue
                     val r = measure(sim, modem, combo, original, megabytes, cellular)
                     _state.update { it.copy(results = it.results + r, done = it.done + 1) }
+                    // A lock that did nothing three times only measures the same cell again.
+                    val tried = _state.value.results.filter { it.combo.main != null && it.on != null }
+                    if (!_state.value.mainIgnored && tried.size >= MAIN_TRIES && tried.none { it.mainHeld }) _state.update { s ->
+                        s.copy(mainIgnored = true, total = s.done + combos.drop(s.done).count { it.main == null })
+                    }
                 }
                 _state.update { it.copy(repeating = true) }
                 for (first in ranked(_state.value.results).filter { it.mbps != null }.take(REPEATS)) {
@@ -90,14 +99,17 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
     /** Applies [combo] and leaves it on. Without a main cell, an LTE cell lock is removed: it would contradict the bands. */
     fun use(sim: Int, modem: ModemTraits, combo: Combo) {
         if (job?.isActive == true) return
+        _opening.value = true
         job = scope.launch {
-            modemLock.withLock {
+            try { modemLock.withLock {
                 val now = engine.read(sim)
                 val error = if (now == null) "SIM $sim" else set(sim, modem, combo, now.state, now.locks.lte.locks)
-                engine.rememberMain(sim, combo.main?.takeIf { error == null }?.let { LteCellLockEntry(pci = it.pci, earfcn = it.earfcn) })
+                val main = combo.main?.takeIf { error == null }?.let { LteCellLockEntry(pci = it.pci, earfcn = it.earfcn) }
+                engine.rememberMain(sim, main)
+                val moved = main?.let { engine.moveTo(sim, it, modem) }
                 engine.read(sim)?.let(engine::publish)
-                _applied.tryEmit(Applied(sim, combo, error))
-            }
+                _applied.tryEmit(Applied(sim, combo, error, moved = moved))
+            } } finally { _opening.value = false }
         }
     }
 
@@ -188,15 +200,19 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
             AppLog.w(TAG, "${combo.label} main=${combo.main}: $it")
             return ComboResult(combo, failure = SpeedFinder.Failure.REJECTED, detail = it)
         }
+        // Before the wait for data: it breaks the connection on the way.
+        combo.main?.let { engine.moveTo(sim, LteCellLockEntry(pci = it.pci, earfcn = it.earfcn), modem) }
         val up = engine.waitForData(sim, cellular, settle = true, preferredMs = 12_000, timeoutMs = 25_000) { s ->
             if (combo.sa) s.mode == ServiceMode.NR_SA
-            else if (combo.main != null) primaryLteCell(s)?.let { it.earfcn == combo.main.earfcn && it.pci == combo.main.pci } == true
             else primaryLteBand(s) in combo.lte
         }
         if (!up) return ComboResult(combo, failure = SpeedFinder.Failure.NO_SERVICE)
-        val m = engine.measure(sim, servers, megabytes, cellular, onRate = { rate -> _state.update { it.copy(liveMbps = rate) } })
-        val r = ComboResult(combo, listOfNotNull(m.mbps), m.aggregate, m.mode, SpeedFinder.Failure.DOWNLOAD.takeIf { m.error != null }, m.error)
-        AppLog.i(TAG, "${combo.label} main=${combo.main?.band}: ${m.mbps?.toInt()} Mbps, ${m.aggregate}, ${m.mode}, ${m.error}")
+        val on = mutableListOf<LteCell>()
+        val m = engine.measure(sim, servers, megabytes, cellular, onSnapshot = { s -> primaryLteCell(s)?.let(on::add) }, onRate = { rate -> _state.update { it.copy(liveMbps = rate) } })
+        val r = ComboResult(combo, listOfNotNull(m.mbps), m.aggregate, m.mode, SpeedFinder.Failure.DOWNLOAD.takeIf { m.error != null }, m.error,
+            // The one it was on most of the time.
+            on = on.groupBy { it.earfcn to it.pci }.values.maxByOrNull { it.size }?.last())
+        AppLog.i(TAG, "${combo.label} main=${combo.main} on=${r.on}: ${m.mbps?.toInt()} Mbps, ${m.aggregate}, ${m.mode}, ${m.error}")
         return r
     }
 
@@ -279,6 +295,7 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
         private const val SCAN_MB = 8
         private const val LTE_PASSES = 4
         private const val NR_PASSES = 3
+        private const val MAIN_TRIES = 3
         private const val MAINS_PER_BAND = 3
         /** What a scan can use: every pass, and choosing the servers. */
         const val SCAN_TOTAL_MB = SCAN_MB * (LTE_PASSES + 2 * NR_PASSES + 1) + SpeedEngine.PROBE_TOTAL_MB
