@@ -2321,7 +2321,7 @@ en = 5G aggregation only (SA)
 en = 4G aggregation only
 
 [agg.current]
-en = Your current settings
+en = Your settings before the test
 
 [agg.limit_no_lte]
 en = 4G is off, so it can't be combined
@@ -2384,7 +2384,7 @@ en = Stop
 en = Close
 
 [finder.use]
-en = Use fastest
+en = Use selected
 
 [finder.applying]
 en = Applying…
@@ -2398,8 +2398,20 @@ en = Putting your settings back…
 [finder.pending]
 en = Waiting
 
-[finder.best_current]
-en = Your current settings are already the best choice here.
+[finder.recommended]
+en = Recommended
+
+[finder.in_use]
+en = In use now
+
+[finder.again]
+en = Test again
+
+[finder.warn_no_service]
+en = This one had no mobile data here. You can still use it, but you may be offline until you change it.
+
+[finder.warn_not_offered]
+en = The network didn't give this combination during the test. It may in another place.
 
 [finder.not_offered]
 en = Not offered here, got {mode}
@@ -2427,4 +2439,30 @@ en = Your settings could not be put back
 
 [finder.interrupted]
 en = A speed test was cut short. Tap to put your settings back
+
+# ── Restore to stock (Bands page) ──
+
+[stock.title]
+en = Restore everything to stock
+
+[stock.summary]
+en = Both SIMs: all bands on, every lock off
+
+[stock.running]
+en = Restoring…
+
+[stock.confirm]
+en = This turns on every band and network type, sets NR mode to SA/NSA and usage to voice-centric, and removes all cell, frequency and operator locks on both SIMs. Mobile data drops briefly, and the modem may restart.
+
+[stock.button]
+en = Restore
+
+[stock.done]
+en = Everything is back to stock
+
+[stock.partial]
+en = Restored, but the modem kept: {items}
+
+[stock.failed]
+en = Couldn't restore SIM {sims}. Try again
 

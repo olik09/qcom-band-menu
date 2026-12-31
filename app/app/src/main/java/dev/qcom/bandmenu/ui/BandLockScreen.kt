@@ -140,6 +140,8 @@ fun BandLockScreen(
     onApply: (Int, SimState) -> Unit,
     speedFinder: SpeedFinder,
     earfcnOnlyLocked: Set<Int> = emptySet(),
+    onRestoreStock: () -> Unit = {},
+    restoringStock: Boolean = false,
     onReset: (Int) -> Unit,
     onDetach: () -> Unit = {},
     onAttach: () -> Unit = {},
@@ -311,7 +313,9 @@ fun BandLockScreen(
                                             finder = speedFinder,
                                             // Mobile data runs on one SIM; the other can't be measured.
                                             measurable = activeDataSlot == null || activeDataSlot == slot,
-                                            onApply = { onApply(slot, it) }
+                                            onApply = { onApply(slot, it) },
+                                            onRestoreStock = onRestoreStock,
+                                            restoringStock = restoringStock
                                         )
                                     },
                                     state = slotStates[slot],

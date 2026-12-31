@@ -291,7 +291,7 @@
     <string name="agg_lte_nr">5G + 4G together (NSA)</string>
     <string name="agg_nr">5G aggregation only (SA)</string>
     <string name="agg_lte">4G aggregation only</string>
-    <string name="agg_current">Your current settings</string>
+    <string name="agg_current">Your settings before the test</string>
     <string name="agg_limit_no_lte">4G is off, so it can\'t be combined</string>
     <string name="agg_limit_no_nr">5G is off, so it can\'t be combined</string>
     <string name="agg_limit_sa_only">NR mode is SA: no 5G + 4G together</string>
@@ -312,12 +312,16 @@
     <string name="finder_start">Start</string>
     <string name="finder_stop">Stop</string>
     <string name="finder_close">Close</string>
-    <string name="finder_use">Use fastest</string>
+    <string name="finder_use">Use selected</string>
     <string name="finder_applying">Applying…</string>
     <string name="finder_waiting">Waiting for signal…</string>
     <string name="finder_restoring">Putting your settings back…</string>
     <string name="finder_pending">Waiting</string>
-    <string name="finder_best_current">Your current settings are already the best choice here.</string>
+    <string name="finder_recommended">Recommended</string>
+    <string name="finder_in_use">In use now</string>
+    <string name="finder_again">Test again</string>
+    <string name="finder_warn_no_service">This one had no mobile data here. You can still use it, but you may be offline until you change it.</string>
+    <string name="finder_warn_not_offered">The network didn\'t give this combination during the test. It may in another place.</string>
     <string name="finder_not_offered">Not offered here, got %1$s</string>
     <string name="finder_no_service">No mobile data with this setting</string>
     <string name="finder_rejected">The modem refused this setting</string>
@@ -327,6 +331,14 @@
     <string name="finder_read_failed">Couldn\'t read the modem\'s settings, so nothing was changed</string>
     <string name="finder_restore_failed">Your settings could not be put back</string>
     <string name="finder_interrupted">A speed test was cut short. Tap to put your settings back</string>
+    <string name="stock_title">Restore everything to stock</string>
+    <string name="stock_summary">Both SIMs: all bands on, every lock off</string>
+    <string name="stock_running">Restoring…</string>
+    <string name="stock_confirm">This turns on every band and network type, sets NR mode to SA/NSA and usage to voice-centric, and removes all cell, frequency and operator locks on both SIMs. Mobile data drops briefly, and the modem may restart.</string>
+    <string name="stock_button">Restore</string>
+    <string name="stock_done">Everything is back to stock</string>
+    <string name="stock_partial">Restored, but the modem kept: %1$s</string>
+    <string name="stock_failed">Couldn\'t restore SIM %1$s. Try again</string>
     <string-array name="supported_language_tags">
         <item>en</item>
         <item>th</item>

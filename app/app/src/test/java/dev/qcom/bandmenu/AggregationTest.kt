@@ -177,4 +177,26 @@ class AggregationTest {
         assertTrue(sameSettings(a, open, independentNr = false))
         assertFalse(sameSettings(open.copy(nrMode = NrMode.SA), open, true))
     }
+
+    // ── Stock ──
+
+    @Test
+    fun stock_nothingLeftWhenAllIsOpen() {
+        val auto = PlmnLockState(valid = true, mode = "automatic")
+        val unlocked = CellLockState(LteCellLockState(true), NrCellLockState(true, "none"))
+        val stock = open.copy(usageMode = UsageMode.VOICE)
+        assertEquals(emptyList<StockItem>(), notStock(stock, unlocked, auto, hw))
+        // Bands beyond the hardware list, or an unknown mode, aren't a leftover.
+        assertEquals(emptyList<StockItem>(), notStock(stock.copy(lteBands = hw.lte + 71, nrMode = NrMode.UNKNOWN), unlocked, auto, hw))
+        // A modem without 2G and 3G doesn't have to report them.
+        val lteOnly = HardwareBands(lte = setOf(1, 3))
+        assertEquals(emptyList<StockItem>(), notStock(SimState(setOf(RatType.LTE), lteBands = setOf(1, 3)), unlocked, auto, lteOnly))
+    }
+
+    @Test
+    fun stock_namesEverythingLeft() {
+        val s = SimState(setOf(RatType.LTE), setOf(900), setOf(1), setOf(3), hw.nr, setOf(78), NrMode.SA, UsageMode.DATA)
+        val locks = CellLockState(LteCellLockState(true, listOf(LteCellLockEntry(1, 1300))), NrCellLockState(true, "arfcn"))
+        assertEquals(StockItem.entries - StockItem.EARFCN_LOCK, notStock(s, locks, PlmnLockState(true, "manual"), hw))
+    }
 }

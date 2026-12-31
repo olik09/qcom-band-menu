@@ -1236,6 +1236,44 @@ class MainActivity : ComponentActivity() {
                     },
                     speedFinder = daemonHolder.speedFinder,
                     earfcnOnlyLocked = earfcnOnlyLocks.keys,
+                    restoringStock = daemonHolder.restoringStock.value,
+                    onRestoreStock = stock@{
+                        val start = modemState ?: return@stock
+                        if (daemonHolder.restoringStock.value) return@stock
+                        daemonHolder.restoringStock.value = true
+                        scope.launch {
+                            try {
+                                modemLock.withLock {
+                                    val report = daemonHolder.stockRestore.run(
+                                        listOfNotNull(1.takeIf { start.sim1Available }, 2.takeIf { start.sim2Available }),
+                                        start.hardware
+                                    )
+                                    report.sims.forEach { s ->
+                                        modemState = if (s.sim == 1)
+                                            modemState?.copy(sim1 = s.state, sim1CellLock = s.locks, sim1PlmnLock = s.plmn)
+                                        else modemState?.copy(sim2 = s.state, sim2CellLock = s.locks, sim2PlmnLock = s.plmn)
+                                    }
+                                    refreshKey0++; refreshKey1++; cellLockRefreshKey++
+                                    earfcnOnlyLocks = earfcnOnlyLocks.filterKeys {
+                                        StockItem.EARFCN_LOCK in report.left[it].orEmpty()
+                                    }
+                                    if (report.failed.isEmpty()) daemonHolder.speedFinder.forgetInterrupted()
+                                    snackbarIsError = report.failed.isNotEmpty()
+                                    snackbarIsWarning = !snackbarIsError && !report.clean
+                                    snackbarMessage = when {
+                                        report.failed.isNotEmpty() -> getString(R.string.stock_failed, report.failed.joinToString(", "))
+                                        !report.clean -> getString(R.string.stock_partial,
+                                            report.left.entries.joinToString("; ") { (sim, items) ->
+                                                "SIM $sim: " + items.joinToString(", ") { it.name.replace('_', ' ') }
+                                            })
+                                        else -> getString(R.string.stock_done)
+                                    }
+                                }
+                            } finally {
+                                daemonHolder.restoringStock.value = false
+                            }
+                        }
+                    },
                     onReset = reset@{ slot ->
                         if (sim2Unavailable(slot + 1)) return@reset
                         scope.launch {

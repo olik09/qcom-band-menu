@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -26,6 +28,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -49,6 +52,7 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
+import top.yukonga.miuix.kmp.basic.RadioButton
 import top.yukonga.miuix.kmp.basic.TabRowWithContour
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -106,12 +110,17 @@ internal fun AggregationCard(
     nrModeSettable: Boolean,
     finder: SpeedFinder,
     measurable: Boolean,
-    onApply: (SimState) -> Unit
+    onApply: (SimState) -> Unit,
+    /** Every SIM and every lock, not only this page's. */
+    onRestoreStock: () -> Unit,
+    restoringStock: Boolean
 ) {
     val haptic = LocalHapticFeedback.current
     val interrupted by finder.interrupted.collectAsState()
     // Saveable: a theme change recreates the activity, and a run must stay in view.
     var showFinder by rememberSaveable { mutableStateOf(false) }
+    var confirmStock by remember { mutableStateOf(false) }
+    val finderState by finder.state.collectAsState()
     val limits = remember(simState, locks, hardware, earfcnOnlyLock) { aggregationLimits(simState, locks, hardware, earfcnOnlyLock) }
     val limitLines = limits.map { limitText(it) }
     Card(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
@@ -142,9 +151,38 @@ internal fun AggregationCard(
                 title = stringResource(R.string.finder_title),
                 summary = stringResource(if (measurable) R.string.finder_summary else R.string.finder_wrong_sim),
                 enabled = measurable,
-                onClick = { finder.clear(); showFinder = true }
+                // The last results stay, so another one can be tried without testing again.
+                onClick = {
+                    if (finderState.sim != sim || finderState.results.isEmpty()) finder.clear()
+                    showFinder = true
+                }
             )
         }
+        ArrowPreference(
+            title = stringResource(R.string.stock_title),
+            summary = stringResource(if (restoringStock) R.string.stock_running else R.string.stock_summary),
+            enabled = !restoringStock,
+            onClick = { confirmStock = true }
+        )
+    }
+    WindowDialog(
+        show = confirmStock,
+        title = stringResource(R.string.stock_title),
+        summary = stringResource(R.string.stock_confirm),
+        onDismissRequest = { confirmStock = false }
+    ) {
+        Buttons(
+            stringResource(R.string.common_cancel), { confirmStock = false },
+            stringResource(R.string.stock_button), {
+                confirmStock = false
+                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                onRestoreStock()
+            }
+        )
+    }
+    // What choosing a result applies: exactly what was tested.
+    fun tested(preset: AggregationPreset?): SimState? = finderState.original?.let {
+        if (preset == null) it else presetState(preset, it, bands, independentNr)
     }
     SpeedFinderDialog(
         show = showFinder,
@@ -155,9 +193,10 @@ internal fun AggregationCard(
         onStart = { url, mb ->
             finder.start(SpeedFinder.Request(sim, hardware, bands, independentNr, nrModeSettable, url, mb))
         },
+        inUse = { tested(it) == simState },
         onUse = { preset ->
             showFinder = false
-            onApply(presetState(preset, simState, bands, independentNr))
+            tested(preset)?.let(onApply)
         }
     )
 }
@@ -171,7 +210,9 @@ private fun SpeedFinderDialog(
     settings: Int,
     onDismiss: () -> Unit,
     onStart: (String, Int) -> Unit,
-    onUse: (AggregationPreset) -> Unit
+    /** Whether a result's settings are the ones applied now. */
+    inUse: (AggregationPreset?) -> Boolean,
+    onUse: (AggregationPreset?) -> Unit
 ) {
     val state by finder.state.collectAsState()
     var url by remember(show) { mutableStateOf(finder.url) }
@@ -233,13 +274,20 @@ private fun SpeedFinderDialog(
             )
         } else {
             val best = if (state.running) null else bestResult(state.results)
+            // Any result can be chosen; the recommended one is only the starting choice.
+            var picked by remember(state.results.size, state.running) { mutableStateOf(best) }
             Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
                 state.plan.forEachIndexed { i, preset ->
                     val result = state.results.getOrNull(i)
                     ResultRow(
                         name = presetName(preset),
                         result = result,
-                        highlight = result != null && result === best,
+                        selected = result != null && result === picked,
+                        best = result != null && result === best,
+                        inUse = result != null && !state.running && inUse(preset),
+                        // A setting the modem refused can't be applied.
+                        onPick = if (result == null || state.running || result.failure == Failure.REJECTED) null
+                            else ({ picked = result }),
                         progress = when {
                             result != null -> null
                             !state.running -> "–"
@@ -251,7 +299,10 @@ private fun SpeedFinderDialog(
                     )
                 }
                 if (state.stage == Stage.RESTORING) Secondary(stringResource(R.string.finder_restoring))
-                if (best != null && best.preset == null) Secondary(stringResource(R.string.finder_best_current))
+                picked?.let { p ->
+                    if (p.failure == Failure.NO_SERVICE) ErrorText(stringResource(R.string.finder_warn_no_service))
+                    else if (!p.reached) Secondary(stringResource(R.string.finder_warn_not_offered))
+                }
                 state.error?.let {
                     ErrorText(stringResource(
                         when (it) {
@@ -263,46 +314,75 @@ private fun SpeedFinderDialog(
                 }
             }
             Spacer(Modifier.height(16.dp))
-            val usable = best?.preset
-            when {
-                state.running -> TextButton(
+            if (state.running) {
+                TextButton(
                     text = stringResource(R.string.finder_stop),
                     onClick = { finder.stop() },
                     enabled = state.stage != Stage.RESTORING,
                     modifier = Modifier.fillMaxWidth()
                 )
-                usable != null && state.error == null -> Buttons(
-                    stringResource(R.string.finder_close), onDismiss,
-                    stringResource(R.string.finder_use), { onUse(usable) }
-                )
-                else -> TextButton(text = stringResource(R.string.finder_close), onClick = onDismiss, modifier = Modifier.fillMaxWidth())
+            } else {
+                picked?.let { p ->
+                    TextButton(
+                        text = stringResource(R.string.finder_use),
+                        onClick = { onUse(p.preset) },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.textButtonColorsPrimary()
+                    )
+                    Spacer(Modifier.height(12.dp))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TextButton(text = stringResource(R.string.finder_again), onClick = { finder.clear() }, modifier = Modifier.weight(1f))
+                    TextButton(text = stringResource(R.string.finder_close), onClick = onDismiss, modifier = Modifier.weight(1f))
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ResultRow(name: String, result: SpeedFinder.Result?, highlight: Boolean, progress: String?) {
-    val color = if (highlight) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onBackground
-    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(name, style = MiuixTheme.textStyles.body1, color = color, modifier = Modifier.weight(1f),
-                fontWeight = if (highlight) FontWeight.SemiBold else FontWeight.Normal)
-            val value = progress ?: result?.mbps?.let { "${it.toInt()} Mbps" } ?: "–"
-            Text(value, style = MiuixTheme.textStyles.body1, color = color,
-                fontWeight = if (highlight) FontWeight.SemiBold else FontWeight.Normal)
+private fun ResultRow(
+    name: String, result: SpeedFinder.Result?, progress: String?,
+    selected: Boolean, best: Boolean, inUse: Boolean,
+    /** Null = can't be chosen (still testing, or refused by the modem). */
+    onPick: (() -> Unit)?
+) {
+    val color = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onBackground
+    val weight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+    Row(
+        Modifier.fillMaxWidth()
+            .then(if (onPick != null) Modifier.selectable(selected, role = Role.RadioButton, onClick = onPick) else Modifier)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (onPick != null) {
+            // Display only: the whole row is the tap target.
+            RadioButton(selected = selected, onClick = null)
+            Spacer(Modifier.width(12.dp))
         }
-        if (result != null) {
-            val detail = when (result.failure) {
-                Failure.REJECTED -> stringResource(R.string.finder_rejected)
-                Failure.NO_SERVICE -> stringResource(R.string.finder_no_service)
-                Failure.DOWNLOAD -> stringResource(R.string.finder_download_failed, result.detail.orEmpty())
-                null -> listOfNotNull(
-                    if (!result.reached) stringResource(R.string.finder_not_offered, result.mode?.label ?: "–") else null,
-                    result.aggregate?.let { "${it.bands} (${aggregateText(it)})" }
-                ).joinToString("\n")
+        Column(Modifier.weight(1f)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(name, style = MiuixTheme.textStyles.body1, color = color, fontWeight = weight, modifier = Modifier.weight(1f))
+                Text(progress ?: result?.mbps?.let { "${it.toInt()} Mbps" } ?: "–",
+                    style = MiuixTheme.textStyles.body1, color = color, fontWeight = weight)
             }
-            if (detail.isNotEmpty()) Secondary(detail)
+            val tags = listOfNotNull(
+                if (best) stringResource(R.string.finder_recommended) else null,
+                if (inUse) stringResource(R.string.finder_in_use) else null
+            ).joinToString("  \u00B7  ")
+            if (tags.isNotEmpty()) Text(tags, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.primary)
+            if (result != null) {
+                val detail = when (result.failure) {
+                    Failure.REJECTED -> stringResource(R.string.finder_rejected)
+                    Failure.NO_SERVICE -> stringResource(R.string.finder_no_service)
+                    Failure.DOWNLOAD -> stringResource(R.string.finder_download_failed, result.detail.orEmpty())
+                    null -> listOfNotNull(
+                        if (!result.reached) stringResource(R.string.finder_not_offered, result.mode?.label ?: "–") else null,
+                        result.aggregate?.let { "${it.bands} (${aggregateText(it)})" }
+                    ).joinToString("\n")
+                }
+                if (detail.isNotEmpty()) Secondary(detail)
+            }
         }
     }
 }

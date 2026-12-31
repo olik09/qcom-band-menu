@@ -39,6 +39,9 @@ class DaemonHolder(
     /** Tries the aggregation presets and measures each (Bands page). */
     val speedFinder = SpeedFinder(context.applicationContext, daemonManager, networkMonitor, modemLock, viewModelScope)
 
+    val stockRestore = StockRestore(daemonManager, diagClient)
+    val restoringStock = mutableStateOf(false)
+
     val modemState = mutableStateOf<ModemState?>(null)
     val isLoading = mutableStateOf(true)
     val showRootDenied = mutableStateOf(false)

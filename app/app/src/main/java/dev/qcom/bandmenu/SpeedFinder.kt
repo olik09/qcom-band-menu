@@ -74,7 +74,9 @@ class SpeedFinder(
         val plan: List<AggregationPreset?> = emptyList(),
         val results: List<Result> = emptyList(),
         val liveMbps: Double = 0.0,
-        val error: RunError? = null
+        val error: RunError? = null,
+        /** The settings before the run: what the presets were built on, and what "yours" means in the results. */
+        val original: SimState? = null
     ) {
         val running get() = stage != Stage.IDLE && stage != Stage.DONE
     }
@@ -128,6 +130,9 @@ class SpeedFinder(
     /** Back to the setup page. */
     fun clear() { if (!_state.value.running) _state.value = State() }
 
+    /** Nothing left to put back: the modem was taken to stock instead. */
+    fun forgetInterrupted() { _interrupted.value.forEach(::forget) }
+
     /** Puts back what an interrupted run left behind. */
     fun restoreInterrupted(sim: Int, hardware: HardwareBands, independentNr: Boolean, nrModeSettable: Boolean) {
         if (job?.isActive == true) return
@@ -149,6 +154,7 @@ class SpeedFinder(
             _state.update { it.copy(error = RunError.READ_FAILED) }
             return
         }
+        _state.update { it.copy(original = original) }
         // commit(), not apply(): it must be on disk before the modem changes.
         withContext(Dispatchers.IO) { prefs.edit().putString(key(r.sim), SimStateCodec.encode(original)).commit() }
         val cellular = Cellular().also { it.start() }

@@ -79,6 +79,9 @@ fun MainScreen(
     speedFinder: dev.qcom.bandmenu.SpeedFinder,
     /** SIMs (1, 2) with an EARFCN-only lock, as far as it was read. */
     earfcnOnlyLocked: Set<Int> = emptySet(),
+    /** Bands page: undo everything on every SIM; true while that runs. */
+    onRestoreStock: () -> Unit = {},
+    restoringStock: Boolean = false,
     onReset: (Int) -> Unit,
     onDetach: () -> Unit,
     onAttach: () -> Unit,
@@ -230,6 +233,8 @@ fun MainScreen(
                             onApply = onApply,
                             speedFinder = speedFinder,
                             earfcnOnlyLocked = earfcnOnlyLocked,
+                            onRestoreStock = onRestoreStock,
+                            restoringStock = restoringStock,
                             onReset = onReset,
                             onDetach = onDetach,
                             onAttach = onAttach,
