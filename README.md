@@ -28,7 +28,7 @@ Added in this fork (app only, see [Band Aggregation](#band-aggregation) and [Los
 - Band combinations: scans for the 4G and 5G bands on air, then applies or measures any combination of them, including the main 4G cell
 - Several cells at once on the Cell-Lock page, with a primary and secondaries for 4G and 5G
 - Restore to stock: undoes everything the app can change, on every SIM
-- Unlock when signal is lost: removes a SIM's locks after 5 minutes without 4G or 5G, also with the app closed
+- Unlock when signal is lost: removes a SIM's locks after a time you choose (5 minutes by default) without 4G or 5G, also with the app closed
 - Network page: total number of carriers and bandwidth in use
 
 <img height="600" alt="image" src="https://github.com/user-attachments/assets/56620800-fa04-4f80-a2db-914f86331a60" />
@@ -121,6 +121,9 @@ secondary (S1, S2…). Tap a chip to make that cell the primary. **Apply** sets 
 runs a download of up to 20 MB, and shows which cells the network really used.
 **Undo** goes back to the settings from before.
 
+<img height="600" alt="Several cells chosen" src="screenshots/several-cells.png" />
+<img height="600" alt="What the network used" src="screenshots/several-cells-checked.png" />
+
 # Band Aggregation
 
 These are on the Bands page, in the Aggregation card.
@@ -138,6 +141,13 @@ guessed from the signal strength: a weak band can be faster than a strong one.
 | Band combinations | Finds the bands on air, then lets you apply a combination or test them all |
 | Restore to stock | All bands and RATs, automatic operator, no locks, on every SIM |
 
+<img height="600" alt="Aggregation card" src="screenshots/aggregation.png" />
+<img height="600" alt="Find the fastest" src="screenshots/find-the-fastest.png" />
+<img height="600" alt="Band combinations" src="screenshots/band-combinations.png" />
+<img height="600" alt="Combination results" src="screenshots/combination-results.png" />
+
+The pictures of this fork's features show sample data, not a real network.
+
 - Tests use mobile data, and the app shows how much before it starts. Don't start one
   during a call: the connection drops on and off.
 - **Stop** keeps what was found or measured so far. The rest of a test can be run later.
@@ -151,14 +161,17 @@ guessed from the signal strength: a weak band can be faster than a strong one.
 With **Unlock when signal is lost** on (the default), the app watches every SIM that
 has something locked. After 5 minutes in a row without 4G or 5G it removes all locks
 on that SIM (bands, RATs, NR mode, LTE, NR and EARFCN cell locks, operator), makes the
-phone search again, and shows a notification.
+phone search again, and shows a notification. **Time before unlocking** changes the 5
+minutes to anything from 1 to 180.
+
+<img height="600" alt="Time before unlocking" src="screenshots/unlock-time.png" />
 
 - It works with the app closed and after a restart. A quiet notification shows while
   something is locked; with nothing locked, nothing runs.
 - 2G and 3G count as lost. Flight mode, calls, a SIM that is turned off, and the app's
   own tests don't count.
 - In deep sleep the phone looks at the signal only now and then, so it can take
-  longer than 5 minutes with the screen off.
+  longer than the time you chose with the screen off.
 - Some phones stop background apps. Allow the app to start automatically and to run
   in the background in the phone's battery settings.
 - Data that doesn't work while the phone still shows 4G or 5G isn't detected.

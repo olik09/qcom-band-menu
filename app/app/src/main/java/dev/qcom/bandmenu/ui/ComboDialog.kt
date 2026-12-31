@@ -268,7 +268,8 @@ private fun ComboRow(r: ComboResult, selected: Boolean, best: Boolean, onPick: (
         Column(Modifier.weight(1f)) {
             Row(Modifier.fillMaxWidth()) {
                 Text(comboName(r.combo), style = MiuixTheme.textStyles.body1, color = color, fontWeight = weight, modifier = Modifier.weight(1f))
-                Text(r.mbps?.let { "${it.toInt()} Mbps" } ?: "–", style = MiuixTheme.textStyles.body1, color = color, fontWeight = weight)
+                Text(r.mbps?.let { "${it.toInt()} Mbps" } ?: "–", style = MiuixTheme.textStyles.body1, color = color, fontWeight = weight,
+                    maxLines = 1, modifier = Modifier.padding(start = 12.dp))
             }
             val tags = listOfNotNull(
                 if (best) stringResource(R.string.finder_recommended) else null,
