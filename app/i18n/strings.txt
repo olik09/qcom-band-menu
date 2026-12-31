@@ -2721,3 +2721,32 @@ en = Test the remaining {count}
 [finder.unexpected]
 en = Something went wrong, so it stopped early. Your settings were put back unless the Bands page says otherwise.
 
+# ── Signal guard: unlocks when the signal stays lost ──
+
+[guard.title]
+en = Unlock when signal is lost
+
+[guard.summary]
+en = After 5 minutes without 4G or 5G, removes all locks on that SIM: bands, cells and operator. Works with the app closed.
+
+[guard.channel]
+en = Signal watch
+
+[guard.channel_unlocked]
+en = Locks removed
+
+[guard.watching]
+en = Watching the signal
+
+[guard.watching_text]
+en = Locks are removed after 5 minutes without 4G or 5G
+
+[guard.unlocked]
+en = Signal lost, locks removed
+
+[guard.unlocked_text]
+en = SIM {sim} had no 4G or 5G for 5 minutes, so all its locks were removed. You can set them again in the app.
+
+[guard.partly_text]
+en = SIM {sim} had no 4G or 5G for 5 minutes. These couldn't be removed: {items}
+

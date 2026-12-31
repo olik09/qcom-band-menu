@@ -21,6 +21,16 @@ Apply cellular forcings such as RAT preferences, band locking, and 5G-NR modes t
   - Antenna measurements per receive chain for every LTE and NR carrier (PCell and SCells)
 - Available as both an Android app and a command-line utility
 
+Added in this fork (app only, see [Band Aggregation](#band-aggregation) and [Losing the Signal](#losing-the-signal)):
+
+- Aggregation presets for 4G + 5G, 5G only and 4G only, and a list of what the current settings rule out
+- Find the fastest: measures the download speed of each preset; any result can be applied
+- Band combinations: scans for the 4G and 5G bands on air, then applies or measures any combination of them, including the main 4G cell
+- Several cells at once on the Cell-Lock page, with a primary and secondaries for 4G and 5G
+- Restore to stock: undoes everything the app can change, on every SIM
+- Unlock when signal is lost: removes a SIM's locks after 5 minutes without 4G or 5G, also with the app closed
+- Network page: total number of carriers and bandwidth in use
+
 <img height="600" alt="image" src="https://github.com/user-attachments/assets/56620800-fa04-4f80-a2db-914f86331a60" />
 <img height="600"  alt="image" src="https://github.com/user-attachments/assets/e31a72ee-fb34-4c1f-8686-a4baf68045c2" />
 <img height="600" alt="image" src="https://github.com/user-attachments/assets/3a369f98-895e-4c53-94f1-f9e44227b51b" />
@@ -44,7 +54,7 @@ Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) before
 
 ## Android App
 
-Download the APK from the repository's **Releases** section, install it, and grant root access when prompted.
+Download the APK from the repository's **Releases** section, install it, and grant root access when prompted. The features added in this fork are only in builds made from this fork's source.
 
 The application uses the native backend to communicate directly with the modem through QMI over QRTR.
 
@@ -104,6 +114,54 @@ the modem has no cell lock for them, which the row says.
 
 **Manual** keeps the original text fields for typing a lock by hand (NR-ARFCN,
 PCI, multi-PCI, gNB allowlist, LTE PCI, multi-cell and PLMN).
+
+**Several** (in the table's One cell / Several switch, added in this fork) combines
+cells: the first 4G and the first 5G cell tapped become the primary (P), the others
+secondary (S1, S2…). Tap a chip to make that cell the primary. **Apply** sets it,
+runs a download of up to 20 MB, and shows which cells the network really used.
+**Undo** goes back to the settings from before.
+
+# Band Aggregation
+
+These are on the Bands page, in the Aggregation card.
+
+The phone can only limit what the network may use. The primary cell can be locked;
+a secondary can only be **allowed**, by leaving its band on. Which secondaries are
+added, and how many, is the network's choice, so no setting can force a combination
+that the network doesn't offer. That is why everything here is measured instead of
+guessed from the signal strength: a weak band can be faster than a strong one.
+
+| Option | What it does |
+| --- | --- |
+| Aggregation | Applies a preset at once. Automatic also releases cell locks and makes the phone search again |
+| Find the fastest | Tests each preset with a download over mobile data |
+| Band combinations | Finds the bands on air, then lets you apply a combination or test them all |
+| Restore to stock | All bands and RATs, automatic operator, no locks, on every SIM |
+
+- Tests use mobile data, and the app shows how much before it starts. Don't start one
+  during a call: the connection drops on and off.
+- **Stop** keeps what was found or measured so far. The rest of a test can be run later.
+- The settings and cell locks from before are put back after a test. If the app is
+  closed in the middle, the Bands page offers to put them back the next time.
+- A lock to one cell can leave you without signal when you move away. Choose
+  Automatic, or leave the option below on.
+
+# Losing the Signal
+
+With **Unlock when signal is lost** on (the default), the app watches every SIM that
+has something locked. After 5 minutes in a row without 4G or 5G it removes all locks
+on that SIM (bands, RATs, NR mode, LTE, NR and EARFCN cell locks, operator), makes the
+phone search again, and shows a notification.
+
+- It works with the app closed and after a restart. A quiet notification shows while
+  something is locked; with nothing locked, nothing runs.
+- 2G and 3G count as lost. Flight mode, calls, a SIM that is turned off, and the app's
+  own tests don't count.
+- In deep sleep the phone looks at the signal only now and then, so it can take
+  longer than 5 minutes with the screen off.
+- Some phones stop background apps. Allow the app to start automatically and to run
+  in the background in the phone's battery settings.
+- Data that doesn't work while the phone still shows 4G or 5G isn't detected.
 
 # How Does It Work?
 

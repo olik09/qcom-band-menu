@@ -92,6 +92,14 @@ open class DaemonManager(private val context: Context) {
     @Volatile
     private var stopped = false
 
+    /** Let go of the daemon without stopping it ([release]). */
+    @Volatile
+    private var released = false
+
+    /** Runs on the launch thread before the daemon is looked for. */
+    @Volatile
+    var beforeLaunch: (() -> Unit)? = null
+
     @Volatile
     private var sessionGen = 0
 
@@ -103,7 +111,7 @@ open class DaemonManager(private val context: Context) {
      *  alone: the socket and the daemon's process name are shared, and the new
      *  session reuses a running daemon of the right version. */
     private fun abandon() {
-        if (!stopped) return
+        if (!stopped || released) return
         disconnect()
         Shell.cmd(killCmd).exec()
     }
@@ -198,6 +206,7 @@ open class DaemonManager(private val context: Context) {
     }
 
     private fun launchAndConnect(gen: Int, onLaunchFailed: (String) -> Unit) {
+        beforeLaunch?.invoke()
         if (isAborted(gen)) return
         // F3: reset the per-launch auth signals once here (never per retry), so
         // a squatter that accepts then drops/closes cannot clear its own trace.
@@ -695,6 +704,19 @@ open class DaemonManager(private val context: Context) {
                 AppLog.w(TAG, "stop: pkill fallback failed", e)
             }
         }.start()
+    }
+
+    /** Closes the connection and leaves the daemon running, for another [DaemonManager] to use. */
+    @Synchronized
+    fun release() {
+        if (stopped) return
+        released = true
+        stopped = true
+        sessionGen++
+        launching = false
+        hasConnectedOnce = false
+        AppLog.i(TAG, "release: leaving the daemon to the next connection")
+        disconnect()
     }
 
     /**

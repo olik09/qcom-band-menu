@@ -102,6 +102,11 @@ class FakeModem(private val time: VirtualTime, context: Context = FakeContext())
     var lteLock = emptyList<LteCellLockEntry>()
     /** arfcn, pci (null = the frequency), scs, band. */
     var nrLock: List<Int?>? = null
+    var plmnLocked = false
+    /** Bands that can be received; the others are out of reach. */
+    var inReach = setOf(1, 3, 28)
+    /** A reading fails. */
+    var unreadable = false
     var on: Lte? = lteCells[0]
     private var since = -100_000L
     /** Behaviours to test against. */
@@ -110,9 +115,9 @@ class FakeModem(private val time: VirtualTime, context: Context = FakeContext())
     var traffic = false
     val log = mutableListOf<String>()
 
-    private fun candidates() = lteCells.filter { it.band in state.lteBands }
+    private fun candidates() = lteCells.filter { it.band in state.lteBands && it.band in inReach }
         .let { c -> if (!followsLteLock || lteLock.isEmpty()) c else c.filter { l -> lteLock.any { it.earfcn == l.earfcn && it.pci == l.pci } } }
-    private fun pick() {
+    fun pick() {
         val new = if (RatType.LTE in state.ratMask) candidates().maxByOrNull { it.rsrp } else null
         if (new !== on) { on = new; since = time.ms }
     }
@@ -137,6 +142,9 @@ class FakeModem(private val time: VirtualTime, context: Context = FakeContext())
             "nr_cell_lock_pci_set" -> nrLock = listOf(request.getInt("arfcn"), request.getInt("pci"), request.getInt("scs_khz"), request.getInt("band"))
             "nr_cell_lock_arfcn_set" -> nrLock = listOf(request.getInt("arfcn"), null, request.getInt("scs_khz"), null)
             "reattach" -> pick()
+            "reset" -> state = state.copy(gsmBands = hw.gsm, wcdmaBands = hw.wcdma, lteBands = hw.lte, nrNsaBands = hw.nr, nrSaBands = hw.nr)
+            "query_nr_cell_lock" -> {}
+            "plmn_lock_clear" -> plmnLocked = false
             "sim_set" -> {}
             else -> error("unexpected $cmd")
         }
@@ -152,6 +160,8 @@ class FakeModem(private val time: VirtualTime, context: Context = FakeContext())
             .put("nr_mode", state.nrMode.name.lowercase()).put("gsm", a(state.gsmBands)).put("wcdma", a(state.wcdmaBands)).put("lte", a(state.lteBands))
             .put("nr_nsa", a(state.nrNsaBands)).put("nr_sa", a(state.nrSaBands))
             .put("usage_pref", JSONObject().put("valid", true).put("mode_raw", 1))
+            .put("hardware", JSONObject().put("gsm", a(hw.gsm)).put("wcdma", a(hw.wcdma)).put("lte", a(hw.lte)).put("nr", a(hw.nr)))
+            .put("plmn_lock", JSONObject().put("valid", true).put("mode", if (plmnLocked) "manual" else "automatic"))
             .put("lte_cell_lock", JSONObject().put("valid", true).put("locks", JSONArray(lteLock.map { JSONObject().put("pci", it.pci).put("earfcn", it.earfcn) })))
             .put("nr_cell_lock", JSONObject().put("valid", true).put("type", if (nr == null) "unknown" else if (nr[1] != null) "pci" else "arfcn").apply {
                 if (nr != null && nr[1] != null) put("pci_lock", JSONObject().put("pci", nr[1]).put("arfcn", nr[0]).put("scs_khz", nr[2]).put("bands", JSONArray(listOf(nr[3]))))

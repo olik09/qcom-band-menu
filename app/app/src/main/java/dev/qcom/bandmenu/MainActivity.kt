@@ -15,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -501,6 +502,22 @@ class MainActivity : ComponentActivity() {
                             ?: a.combo?.let { getString(R.string.combo_applied, it.label) }
                             ?: a.now?.let { getString(R.string.agg_opened_now, it.bands) }
                             ?: getString(R.string.agg_opened)
+                    }
+                }
+
+                // Watch the signal of every SIM with something locked, also after the app is closed.
+                val guardOn by GuardSettings.enabled.collectAsState()
+                val interruptedSims by daemonHolder.speedEngine.interrupted.collectAsState()
+                val testingSims by daemonHolder.testing.collectAsState(emptySet())
+                LaunchedEffect(modemState, earfcnOnlyLocks, guardOn, interruptedSims, testingSims) {
+                    val m = modemState
+                    if (!guardOn) SignalGuardService.watch(applicationContext, emptySet())
+                    else if (m != null) {
+                        val sims = lockedSims(m, earfcnOnlyLocks.keys) + interruptedSims + testingSims
+                        SignalGuardService.watch(applicationContext, sims)
+                        // To say when it unlocked something.
+                        if (sims.isNotEmpty() && SignalGuardService.needsPermission(applicationContext))
+                            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
                 }
 
@@ -1282,12 +1299,7 @@ class MainActivity : ComponentActivity() {
                                         listOfNotNull(1.takeIf { start.sim1Available }, 2.takeIf { start.sim2Available }),
                                         start.hardware
                                     )
-                                    report.sims.forEach { s ->
-                                        modemState = if (s.sim == 1)
-                                            modemState?.copy(sim1 = s.state, sim1CellLock = s.locks, sim1PlmnLock = s.plmn)
-                                        else modemState?.copy(sim2 = s.state, sim2CellLock = s.locks, sim2PlmnLock = s.plmn)
-                                    }
-                                    refreshKey0++; refreshKey1++; cellLockRefreshKey++
+                                    daemonHolder.showStock(report)
                                     earfcnOnlyLocks = earfcnOnlyLocks.filterKeys {
                                         StockItem.EARFCN_LOCK in report.left[it].orEmpty()
                                     }

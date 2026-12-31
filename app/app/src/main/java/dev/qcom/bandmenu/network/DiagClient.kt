@@ -268,7 +268,8 @@ data class DiagStats(val windowMs: Long, val carriers: List<DiagCarrier>, val nr
  * itself when it isn't polled for a few seconds, so leaving the page or the
  * app never leaves a DIAG subscription behind.
  */
-class DiagClient(private val context: Context) {
+/** Open for the tests. */
+open class DiagClient(private val context: Context) {
 
     companion object {
         private const val TAG = "DiagClient"
@@ -321,12 +322,12 @@ class DiagClient(private val context: Context) {
      * Blocking. The reply's "ok" and "error".
      */
     @Synchronized
-    fun earfcnLock(sim: Int, earfcn: Int, band: Int): JSONObject =
+    open fun earfcnLock(sim: Int, earfcn: Int, band: Int): JSONObject =
         command("""{"cmd":"earfcn_lock","sim":$sim,"earfcn":$earfcn,"band":$band}""", timeoutMs = 30_000)
 
     /** The EARFCN-only lock in place: EARFCN to band, null for none. Blocking. */
     @Synchronized
-    fun earfcnLockGet(sim: Int): Pair<Int, Int>? {
+    open fun earfcnLockGet(sim: Int): Pair<Int, Int>? {
         val r = command("""{"cmd":"earfcn_lock_get","sim":$sim}""")
         if (!r.optBoolean("ok")) throw IOException(r.optString("error", "EFS read failed"))
         return r.optInt("earfcn").takeIf { it > 0 }?.let { it to r.optInt("band") }

@@ -11,8 +11,12 @@ import dev.qcom.bandmenu.network.SimSlotStatus
 import dev.qcom.bandmenu.ui.CellLockResult
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
 
 /**
  * Owns the [DaemonManager] and loaded [ModemState] across activity recreation
@@ -80,11 +84,48 @@ class DaemonHolder(
     var loadedSimLabelsKey: Triple<SimSlotStatus, SimSlotStatus, Boolean>? = null
     var initInFlight = false
 
+    private val guardLink = object : GuardLink {
+        override val engine get() = speedEngine
+        override val stock get() = stockRestore
+        override val lock get() = modemLock
+        override val busy get() = speedFinder.state.value.running || comboFinder.state.value.running || comboFinder.opening.value ||
+            cellPlanner.state.value.busy || restoringStock.value
+        override suspend fun sample(sim: Int) = networkMonitor.sample(sim)
+        override suspend fun absent(sim: Int) = withContext(Dispatchers.IO) { networkMonitor.simStatus(sim) }.isAbsent
+        override suspend fun show(report: StockRestore.Report) = withContext(Dispatchers.Main) { showStock(report) }
+        override suspend fun finished() {}
+    }
+
+    /** SIMs a test is running on: their settings are narrowed even if the user's aren't. */
+    val testing = combine(speedFinder.state, comboFinder.state) { s, c ->
+        setOfNotNull(s.sim.takeIf { s.running }, c.sim.takeIf { c.running })
+    }.distinctUntilChanged()
+
+    init {
+        GuardSettings.load(context)
+        ModemAccess.appOpened(guardLink)
+        daemonManager.beforeLaunch = ModemAccess::yieldToApp
+    }
+
+    /** Shows the SIMs as [report] read them back. */
+    fun showStock(report: StockRestore.Report) {
+        for (s in report.sims) {
+            modemState.value = if (s.sim == 1) modemState.value?.copy(sim1 = s.state, sim1CellLock = s.locks, sim1PlmnLock = s.plmn)
+                else modemState.value?.copy(sim2 = s.state, sim2CellLock = s.locks, sim2PlmnLock = s.plmn)
+            earfcnOnlyLocks.value = if (StockItem.EARFCN_LOCK in report.left[s.sim].orEmpty()) earfcnOnlyLocks.value else earfcnOnlyLocks.value - s.sim
+        }
+        refreshKey0.intValue++; refreshKey1.intValue++; cellLockRefreshKey.intValue++
+    }
+
     override fun onCleared() {
         // Off the main thread: stopBlocking() waits for any in-flight request,
         // sends shutdown and runs pkill. A no-op if Back already stopped it.
         // The DIAG helper is stopped too (it would also exit by itself once
         // it's no longer polled).
-        Thread { networkMonitor.stopDiagBlocking(); daemonManager.stopBlocking() }.start()
+        Thread {
+            networkMonitor.stopDiagBlocking(); daemonManager.stopBlocking()
+            // Only now may the guard start a daemon of its own: the stop above kills any.
+            ModemAccess.appClosed(guardLink)
+        }.start()
     }
 }

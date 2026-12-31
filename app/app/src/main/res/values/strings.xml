@@ -422,6 +422,15 @@
     <string name="combo_last_results">Last test results</string>
     <string name="combo_test_rest">Test the remaining %1$s</string>
     <string name="finder_unexpected">Something went wrong, so it stopped early. Your settings were put back unless the Bands page says otherwise.</string>
+    <string name="guard_title">Unlock when signal is lost</string>
+    <string name="guard_summary">After 5 minutes without 4G or 5G, removes all locks on that SIM: bands, cells and operator. Works with the app closed.</string>
+    <string name="guard_channel">Signal watch</string>
+    <string name="guard_channel_unlocked">Locks removed</string>
+    <string name="guard_watching">Watching the signal</string>
+    <string name="guard_watching_text">Locks are removed after 5 minutes without 4G or 5G</string>
+    <string name="guard_unlocked">Signal lost, locks removed</string>
+    <string name="guard_unlocked_text">SIM %1$s had no 4G or 5G for 5 minutes, so all its locks were removed. You can set them again in the app.</string>
+    <string name="guard_partly_text">SIM %1$s had no 4G or 5G for 5 minutes. These couldn\'t be removed: %2$s</string>
     <string-array name="supported_language_tags">
         <item>en</item>
         <item>th</item>

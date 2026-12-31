@@ -1,6 +1,7 @@
 package dev.qcom.bandmenu
 
 import dev.qcom.bandmenu.network.DiagClient
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -35,9 +36,10 @@ fun notStock(state: SimState, locks: CellLockState, plmn: PlmnLockState, hw: Har
  * Each step runs even if an earlier one failed, and what counts is the state
  * read back at the end, not the replies. The caller holds the modem lock.
  */
-class StockRestore(private val daemon: DaemonManager, private val diag: DiagClient) {
+class StockRestore(private val daemon: DaemonManager, private val diag: DiagClient, private val io: CoroutineDispatcher = Dispatchers.IO) {
 
-    class Sim(val sim: Int, val state: SimState, val locks: CellLockState, val plmn: PlmnLockState)
+    class Sim(val sim: Int, val state: SimState, val locks: CellLockState, val plmn: PlmnLockState,
+        val hw: HardwareBands = HardwareBands())
 
     class Report(
         /** Each SIM as read back. */
@@ -50,7 +52,7 @@ class StockRestore(private val daemon: DaemonManager, private val diag: DiagClie
         val clean get() = left.isEmpty() && failed.isEmpty()
     }
 
-    suspend fun run(sims: List<Int>, hw: HardwareBands): Report = withContext(Dispatchers.IO) {
+    suspend fun run(sims: List<Int>, hw: HardwareBands): Report = withContext(io) {
         for (sim in sims) runCatching { restore(sim, hw) }.onFailure { AppLog.e(TAG, "SIM $sim", it) }
         delay(500)
         // SIM 1 last: the daemon stays on it, and detach and attach act on that SIM.
@@ -66,7 +68,31 @@ class StockRestore(private val daemon: DaemonManager, private val diag: DiagClie
         report
     }
 
-    private fun restore(sim: Int, hw: HardwareBands) {
+    /** The locks [unlock] would take off [sim]; null if it can't be read. */
+    suspend fun locks(sim: Int): List<StockItem>? = withContext(io) {
+        val now = runCatching { read(sim) }.getOrNull() ?: return@withContext null
+        lockItems(now) + listOfNotNull(StockItem.EARFCN_LOCK.takeIf { hasEarfcnLock(sim) })
+    }
+
+    /** Takes every lock off [sim] alone and makes it search again. Voice/data-centric stays: it locks nothing. */
+    suspend fun unlock(sim: Int): Report? = withContext(io) {
+        val hw = runCatching { read(sim) }.getOrNull()?.hw ?: return@withContext null
+        runCatching { restore(sim, hw, usage = false) }.onFailure { AppLog.e(TAG, "SIM $sim", it) }
+        delay(500)
+        val now = runCatching { read(sim) }.getOrNull()
+        val left = now?.let(::lockItems).orEmpty().toMutableList()
+        // Clearing the EARFCN lock restarts the modem, which searches anyway.
+        if (hasEarfcnLock(sim)) { if (!clearEarfcnLock(sim)) left += StockItem.EARFCN_LOCK }
+        else step("search") { daemon.reattach() }
+        // Where the app expects the daemon between operations.
+        if (sim != 1) step("sim 1") { daemon.simSet(1) }
+        Report(listOfNotNull(now), if (left.isEmpty()) emptyMap() else mapOf(sim to left), if (now == null) setOf(sim) else emptySet())
+            .also { AppLog.i(TAG, "SIM $sim unlocked: left=${it.left} failed=${it.failed}") }
+    }
+
+    private fun lockItems(s: Sim) = notStock(s.state, s.locks, s.plmn, s.hw) - StockItem.USAGE
+
+    private fun restore(sim: Int, hw: HardwareBands, usage: Boolean = true) {
         val now = JsonStateParser.parseResponse(daemon.simSet(sim))
         if (!now.ok) throw java.io.IOException(now.error?.message ?: "SIM $sim")
         // Before the bands: on some phones a RAT write changes the band masks.
@@ -87,7 +113,7 @@ class StockRestore(private val daemon: DaemonManager, private val diag: DiagClie
         if (hw.nr.isNotEmpty()) clearNrLock(sim)
         step("lte lock") { daemon.lteCellLockClear() }
         if (now.plmnLockState?.mode != "automatic") step("plmn") { daemon.plmnLockClear() }
-        if (now.simState?.usageMode == UsageMode.DATA) step("usage") { daemon.usagePrefSet(UsageMode.VOICE) }
+        if (usage && now.simState?.usageMode == UsageMode.DATA) step("usage") { daemon.usagePrefSet(UsageMode.VOICE) }
     }
 
     /** The clear can take effect after its reply, so it's checked, and repeated if the lock is still there. */
@@ -112,7 +138,7 @@ class StockRestore(private val daemon: DaemonManager, private val diag: DiagClie
     private fun read(sim: Int): Sim? {
         val r = JsonStateParser.parseResponse(daemon.simSet(sim))
         val state = r.simState?.takeIf { r.ok && it.ratMask.isNotEmpty() } ?: return null
-        return Sim(sim, state, r.cellLockState ?: CellLockState(), r.plmnLockState ?: PlmnLockState())
+        return Sim(sim, state, r.cellLockState ?: CellLockState(), r.plmnLockState ?: PlmnLockState(), r.hardware ?: HardwareBands())
     }
 
     /** A phone without DIAG can't have set one through this app, so unreadable counts as none. */

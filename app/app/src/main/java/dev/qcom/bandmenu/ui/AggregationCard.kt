@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -38,6 +39,7 @@ import dev.qcom.bandmenu.AggregationLimit
 import dev.qcom.bandmenu.AggregationPreset
 import dev.qcom.bandmenu.CellLockState
 import dev.qcom.bandmenu.ComboFinder
+import dev.qcom.bandmenu.GuardSettings
 import dev.qcom.bandmenu.HardwareBands
 import dev.qcom.bandmenu.ModemTraits
 import dev.qcom.bandmenu.R
@@ -60,6 +62,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
@@ -184,6 +187,14 @@ internal fun AggregationCard(
                 }
             )
         }
+        val context = LocalContext.current
+        val guard by GuardSettings.enabled.collectAsState()
+        SwitchPreference(
+            checked = guard,
+            onCheckedChange = { GuardSettings.setEnabled(context, it) },
+            title = stringResource(R.string.guard_title),
+            summary = stringResource(R.string.guard_summary)
+        )
         ArrowPreference(
             title = stringResource(R.string.stock_title),
             summary = stringResource(if (restoringStock) R.string.stock_running else R.string.stock_summary),
