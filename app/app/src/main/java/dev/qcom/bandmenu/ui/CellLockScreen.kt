@@ -1448,6 +1448,13 @@ private fun CellLockTable(
                     onTap = { t, part -> tap(t, part) },
                     roomy = true
                 )
+                // Easily taken for the other bands being off.
+                val lte = cardRows.filter { it.rat == Rat.LTE }
+                if (lte.isNotEmpty() && lte.map { it.channel }.distinct().size == 1) Text(
+                    stringResource(R.string.lock_one_frequency),
+                    style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
             }
         }
     }

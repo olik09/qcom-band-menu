@@ -45,13 +45,16 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
         val running get() = stage == Stage.SCANNING || stage == Stage.TESTING || stage == Stage.RESTORING
     }
 
-    /** A combination applied by [use]; [error] null when the modem took it. */
-    data class Applied(val sim: Int, val combo: Combo, val error: String?)
+    /** What [use] or [openAll] applied. [combo] null = everything open; [error] null when the modem took it. */
+    data class Applied(val sim: Int, val combo: Combo?, val error: String?, /** The carriers in use afterwards. */ val now: Aggregate? = null)
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state
     private val _applied = MutableSharedFlow<Applied>(extraBufferCapacity = 2)
     val applied: SharedFlow<Applied> = _applied
+    private val _opening = MutableStateFlow(false)
+    /** [openAll] is under way. */
+    val opening: StateFlow<Boolean> = _opening
     private var job: Job? = null
     /** From the scan, reused by the tests that follow it. */
     private var servers: List<String> = emptyList()
@@ -88,9 +91,25 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
             modemLock.withLock {
                 val now = engine.read(sim)
                 val error = if (now == null) "SIM $sim" else set(sim, modem, combo, now.state, now.locks.lte.locks)
+                engine.rememberMain(sim, combo.main?.takeIf { error == null }?.let { LteCellLockEntry(pci = it.pci, earfcn = it.earfcn) })
                 engine.read(sim)?.let(engine::publish)
                 _applied.tryEmit(Applied(sim, combo, error))
             }
+        }
+    }
+
+    /** Every band on, cell locks off, and a fresh search. */
+    fun openAll(sim: Int, modem: ModemTraits, bands: SimBandFilter) {
+        if (job?.isActive == true) return
+        _opening.value = true
+        job = scope.launch {
+            try {
+                modemLock.withLock {
+                    val error = engine.openAll(sim, modem, bands)
+                    if (error == null) delay(3000)
+                    _applied.tryEmit(Applied(sim, null, error, engine.sample(sim)?.let(::aggregateOf)))
+                }
+            } finally { _opening.value = false }
         }
     }
 
@@ -123,6 +142,7 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
         fun fail(e: SpeedFinder.RunError, detail: String? = null) = _state.update { it.copy(error = e, detail = detail) }
         if (!engine.dataEnabled()) return fail(SpeedFinder.RunError.DATA_OFF)
         val original = engine.read(sim) ?: return fail(SpeedFinder.RunError.READ_FAILED)
+        val primary = engine.sample(sim)?.let(::primaryLteBand)
         val cellular = engine.Cellular().also { it.start() }
         var saved = false
         try {
@@ -141,6 +161,7 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
                 if (saved) {
                     _state.update { it.copy(stage = Stage.RESTORING, liveMbps = 0.0) }
                     if (!engine.restore(sim, modem)) fail(SpeedFinder.RunError.RESTORE_FAILED)
+                    else engine.returnFrom(sim, modem, primary)
                 }
             }
         }

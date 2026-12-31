@@ -2308,8 +2308,20 @@ en = Aggregation
 [agg.no_limits]
 en = Your settings allow every combination
 
+[agg.opening]
+en = Opening all bands and searching again…
+
+[agg.opened]
+en = All bands open, cell locks off
+
+[agg.opened_now]
+en = All bands open. Now using {bands}
+
+[lock.one_frequency]
+en = While connected, the modem lists only the 4G frequency it is using. Other bands can be on without showing here.
+
 [agg.auto]
-en = Automatic (all bands)
+en = Automatic (all bands, no locks)
 
 [agg.lte_nr]
 en = 5G + 4G together (NSA)

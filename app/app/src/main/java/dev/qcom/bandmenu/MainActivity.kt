@@ -494,7 +494,9 @@ class MainActivity : ComponentActivity() {
                         snackbarIsError = a.error != null
                         snackbarIsWarning = false
                         snackbarMessage = a.error?.let { getString(R.string.combo_apply_failed, it) }
-                            ?: getString(R.string.combo_applied, a.combo.label)
+                            ?: a.combo?.let { getString(R.string.combo_applied, it.label) }
+                            ?: a.now?.let { getString(R.string.agg_opened_now, it.bands) }
+                            ?: getString(R.string.agg_opened)
                     }
                 }
 
@@ -1168,6 +1170,8 @@ class MainActivity : ComponentActivity() {
                                 var newState: SimState? = null
                                 var errorMsg: String? = null
                                 var nrModeRejected = false
+                                // Other bands were chosen: a combination's main-cell lock goes with it.
+                                daemonHolder.speedEngine.dropMain(sim)
 
                                 withContext(Dispatchers.IO) {
                                     try {
@@ -1270,6 +1274,12 @@ class MainActivity : ComponentActivity() {
                                         StockItem.EARFCN_LOCK in report.left[it].orEmpty()
                                     }
                                     if (report.failed.isEmpty()) daemonHolder.speedEngine.run { interrupted.value.forEach(::forget) }
+                                    // Stock settings alone leave the phone on the band it was pinned to.
+                                    val traits = ModemTraits(start.hardware, nrIndependentSupported == true, nrModeSettable)
+                                    report.sims.forEach { s ->
+                                        daemonHolder.speedEngine.rememberMain(s.sim, null)
+                                        if (s.sim !in report.left) daemonHolder.speedEngine.lookAround(s.sim, traits)
+                                    }
                                     snackbarIsError = report.failed.isNotEmpty()
                                     snackbarIsWarning = !snackbarIsError && !report.clean
                                     snackbarMessage = when {
@@ -1298,6 +1308,7 @@ class MainActivity : ComponentActivity() {
                                 var newState: SimState? = null
                                 var errorMsg: String? = null
                                 var firstError: DaemonError? = null
+                                daemonHolder.speedEngine.dropMain(sim)
 
                                 withContext(Dispatchers.IO) {
                                     try {

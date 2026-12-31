@@ -125,4 +125,11 @@ class CombosTest {
         assertEquals("a failed second run changes nothing", first, first.plus(ComboResult(every, failure = SpeedFinder.Failure.DOWNLOAD)))
         assertEquals(listOf(100.0, null), ranked(listOf(ComboResult(every), again)).map { it.mbps })
     }
+
+    @Test
+    fun lteLockIsNamed() {
+        assertEquals("B3, EARFCN 1279, PCI 256", LteCellLockState(true, listOf(LteCellLockEntry(256, 1279))).describe())
+        assertEquals("B28, EARFCN 9260, PCI 256/24", LteCellLockState(true, listOf(LteCellLockEntry(256, 9260), LteCellLockEntry(24, 9260))).describe())
+        assertNull(LteCellLockState(true).describe())
+    }
 }

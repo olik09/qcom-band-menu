@@ -328,6 +328,80 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
         false
     }
 
+    /**
+     * Opens everything on [sim] and removes its cell locks, then has the phone
+     * search again. Null when done, else what went wrong.
+     */
+    suspend fun openAll(sim: Int, m: ModemTraits, bands: SimBandFilter): String? {
+        val now = read(sim) ?: return "SIM $sim"
+        var error = lockLte(emptyList(), now.locks.lte.locks)
+        if (now.locks.nr.active) error = withContext(Dispatchers.IO) {
+            runCatching { JsonStateParser.parseResponse(daemon.nrCellLockClear()) }
+                .fold({ r -> if (r.ok) null else r.error?.message ?: "cell lock" }, { it.message ?: "cell lock" })
+        } ?: error
+        error = apply(sim, presetState(AggregationPreset.AUTO, now.state, bands, m.independentNr), m) ?: error
+        rememberMain(sim, null)
+        if (error == null) lookAround(sim, m)
+        read(sim)?.let(::publish)
+        return error
+    }
+
+    /**
+     * Makes the phone leave the LTE band it's on and choose again. Opening the
+     * bands doesn't do that: a phone moved to B3 by a lock stays there, and
+     * while connected it reports only that frequency, as if the others were
+     * still off. So the current band is taken away for a moment.
+     */
+    suspend fun lookAround(sim: Int, m: ModemTraits) {
+        val on = monitor.sample(sim)?.let(::primaryLteBand) ?: return
+        val now = read(sim) ?: return
+        val others = now.state.lteBands - on
+        // Pinned on purpose, or nowhere else to go.
+        if (now.locks.lte.locks.isNotEmpty() || others.isEmpty() || on !in now.state.lteBands) return
+        save(now)
+        try {
+            if (apply(sim, now.state.copy(lteBands = others), m) == null) {
+                val t0 = System.nanoTime()
+                while (elapsedMs(t0) < LOOK_AROUND_MS) {
+                    delay(500)
+                    val band = monitor.sample(sim)?.let(::primaryLteBand)
+                    if (band != null && band != on) break
+                }
+            }
+        } finally {
+            restore(sim, m)
+        }
+    }
+
+    /** After tests: a new search if they left the phone on another LTE band than [before]. */
+    suspend fun returnFrom(sim: Int, m: ModemTraits, before: Int?) {
+        delay(2000)
+        val on = monitor.sample(sim)?.let(::primaryLteBand)
+        if (before != null && on != null && on != before) lookAround(sim, m)
+    }
+
+    /** The main cell a chosen combination locked, so that choosing other bands later can release it; null = none. */
+    fun rememberMain(sim: Int, cell: LteCellLockEntry?) =
+        prefs.edit().apply { if (cell == null) remove(mainKey(sim)) else putString(mainKey(sim), "${cell.earfcn}:${cell.pci}") }.apply()
+
+    /**
+     * Releases that lock, if it is still the one in place. It belongs to the
+     * combination, so it goes when other bands are applied; a lock the user set
+     * on the Cell-Lock page is left alone.
+     */
+    suspend fun dropMain(sim: Int) {
+        val mine = prefs.getString(mainKey(sim), null) ?: return
+        val now = read(sim) ?: return
+        val locks = now.locks.lte.locks
+        if (locks.singleOrNull()?.let { "${it.earfcn}:${it.pci}" } == mine) {
+            val error = lockLte(emptyList(), locks)
+            AppLog.i(TAG, "SIM $sim: main cell lock $mine released${error?.let { ", failed: $it" } ?: ""}")
+            if (error != null) return
+            read(sim)?.let(::publish)
+        }
+        rememberMain(sim, null)
+    }
+
     fun publish(r: Reading) { _changed.tryEmit(r) }
 
     fun forget(sim: Int) {
@@ -381,10 +455,12 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
         const val PROBE_TOTAL_MB = 50
         private const val STREAMS = 6
         private const val SETTLE_MS = 4_000L
+        private const val LOOK_AROUND_MS = 10_000L
         private const val MEASURE_MS = 12_000L
         val DATA_MODES = setOf(ServiceMode.LTE, ServiceMode.NR_NSA, ServiceMode.NR_SA)
 
         private fun key(sim: Int) = "original_sim$sim"
+        private fun mainKey(sim: Int) = "main_cell_sim$sim"
         private fun lockKey(sim: Int) = "original_lock_sim$sim"
         private fun elapsedMs(t0: Long) = (System.nanoTime() - t0) / 1_000_000
     }

@@ -76,7 +76,14 @@ data class LteCellLockEntry(
 data class LteCellLockState(
     val valid: Boolean = false,
     val locks: List<LteCellLockEntry> = emptyList()
-)
+) {
+    /** What it's locked to, e.g. "B3, EARFCN 1279, PCI 256"; null for no lock. */
+    fun describe(): String? = locks.takeIf { valid && it.isNotEmpty() }?.let { l ->
+        val earfcn = l.first().earfcn
+        listOfNotNull(dev.qcom.bandmenu.network.lteBandForEarfcn(earfcn)?.let { "B$it" }, "EARFCN $earfcn",
+            "PCI " + l.joinToString("/") { it.pci.toString() }).joinToString(", ")
+    }
+}
 
 data class NrPciLock(
     val pci: Int = 0,

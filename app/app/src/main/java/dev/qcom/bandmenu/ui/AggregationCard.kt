@@ -125,13 +125,18 @@ internal fun AggregationCard(
     val interrupted by engine.interrupted.collectAsState()
     // Saveable: a theme change recreates the activity, and a run must stay in view.
     var showFinder by rememberSaveable { mutableStateOf(false) }
+    val opening by combos.opening.collectAsState()
     var showCombos by rememberSaveable { mutableStateOf(false) }
     val modem = remember(hardware, independentNr, nrModeSettable) { ModemTraits(hardware, independentNr, nrModeSettable) }
     var confirmStock by remember { mutableStateOf(false) }
     val finderState by finder.state.collectAsState()
     val limits = remember(simState, locks, hardware, earfcnOnlyLock) { aggregationLimits(simState, locks, hardware, earfcnOnlyLock) }
     val limitLines = limits.map { limit ->
-        val what = if (limit == AggregationLimit.NR_CELL_LOCK) locks.nr.describe() else null
+        val what = when (limit) {
+            AggregationLimit.NR_CELL_LOCK -> locks.nr.describe()
+            AggregationLimit.LTE_CELL_LOCK -> locks.lte.describe()
+            else -> null
+        }
         limitText(limit) + (what?.let { " ($it)" } ?: "")
     }
     Card(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
@@ -143,12 +148,13 @@ internal fun AggregationCard(
                     selected = target == simState,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                        onApply(target)
+                        // "All bands" has to mean it: locks off and a new search, too.
+                        if (preset == AggregationPreset.AUTO) combos.openAll(sim, modem, bands) else onApply(target)
                     }
                 )
             })),
             title = stringResource(R.string.agg_title),
-            summary = if (limitLines.isEmpty()) stringResource(R.string.agg_no_limits) else limitLines.joinToString("\n"),
+            summary = if (opening) stringResource(R.string.agg_opening) else if (limitLines.isEmpty()) stringResource(R.string.agg_no_limits) else limitLines.joinToString("\n"),
             showValue = false
         )
         if (sim in interrupted) {

@@ -287,7 +287,11 @@
     <string name="rrc_irat">IRAT to LTE</string>
     <string name="agg_title">Aggregation</string>
     <string name="agg_no_limits">Your settings allow every combination</string>
-    <string name="agg_auto">Automatic (all bands)</string>
+    <string name="agg_opening">Opening all bands and searching again…</string>
+    <string name="agg_opened">All bands open, cell locks off</string>
+    <string name="agg_opened_now">All bands open. Now using %1$s</string>
+    <string name="lock_one_frequency">While connected, the modem lists only the 4G frequency it is using. Other bands can be on without showing here.</string>
+    <string name="agg_auto">Automatic (all bands, no locks)</string>
     <string name="agg_lte_nr">5G + 4G together (NSA)</string>
     <string name="agg_nr">5G aggregation only (SA)</string>
     <string name="agg_lte">4G aggregation only</string>

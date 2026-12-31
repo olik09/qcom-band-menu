@@ -110,6 +110,7 @@ class SpeedFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
         }
         val original = reading.state
         _state.update { it.copy(original = original) }
+        val primary = engine.sample(r.sim)?.let(::primaryLteBand)
         val cellular = engine.Cellular().also { it.start() }
         try {
             val servers = engine.chooseServers(r.url, cellular)
@@ -147,6 +148,7 @@ class SpeedFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
                 if (_state.value.error == null) {
                     _state.update { it.copy(stage = Stage.RESTORING, liveMbps = 0.0, retesting = false) }
                     if (!engine.restore(r.sim, r.modem)) _state.update { it.copy(error = RunError.RESTORE_FAILED) }
+                    else if (_state.value.results.isNotEmpty()) engine.returnFrom(r.sim, r.modem, primary)
                 }
             }
         }
