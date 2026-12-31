@@ -1,5 +1,15 @@
 # Qualcomm QMI Band Control
 
+**This fork is about one thing: making it simple to lock bands and cells, and to find the combination that is fastest where you are.** You don't need to know which bands or cell numbers to enter. The app scans for what is on air, measures the combinations with real downloads, and locks the one you pick with a tap. You can save your favourites under a name, and if a lock ever leaves you without signal, the app removes it by itself.
+
+<img height="420" alt="Combinations ranked by speed" src="screenshots/combination-results.png" />
+<img height="420" alt="Saved profiles" src="screenshots/profiles.png" />
+<img height="420" alt="Aggregation card" src="screenshots/aggregation.png" />
+
+[Download the latest version](https://github.com/olik09/qcom-band-menu/releases) · A modified version of [Fronsipswu/qcom-band-menu](https://github.com/Fronsipswu/qcom-band-menu), by [olik09](https://github.com/olik09)
+
+---
+
 Apply cellular forcings such as RAT preferences, band locking, and 5G-NR modes through QMI commands over Android's QRTR interface. The project is available in both command-line and Android app versions.
 
 # Features
@@ -27,8 +37,10 @@ Added in this fork (app only, see [Band Aggregation](#band-aggregation) and [Los
 - Find the fastest: measures the download speed of each preset; any result can be applied
 - Band combinations: scans for the 4G and 5G bands on air, then applies or measures any combination of them, including the main 4G cell
 - Several cells at once on the Cell-Lock page, with a primary and secondaries for 4G and 5G
+- Profiles: save those cells under a name and apply them again with one tap
 - Restore to stock: undoes everything the app can change, on every SIM
 - Unlock when signal is lost: removes a SIM's locks after a time you choose (5 minutes by default) without 4G or 5G, also with the app closed
+- If there is no signal after the locks come off, the app makes the modem search again
 - Network page: total number of carriers and bandwidth in use
 
 <img height="600" alt="image" src="https://github.com/user-attachments/assets/56620800-fa04-4f80-a2db-914f86331a60" />
@@ -127,6 +139,13 @@ can still move the phone away. The app then says which cell it is on, and whethe
 cell is stronger on the same channel: two cells on one channel disturb each other, so
 locking to the weaker one is often slow or doesn't hold.
 
+**Save as profile** keeps the chosen cells and their roles under a name. Tap a saved
+profile to apply it at once; the menu next to it renames or deletes it. A profile
+belongs to the place it was made: elsewhere its cells may not be in reach.
+
+<img height="600" alt="Saved profiles" src="screenshots/profiles.png" />
+<img height="600" alt="Naming a profile" src="screenshots/save-profile.png" />
+
 <img height="600" alt="Several cells chosen" src="screenshots/several-cells.png" />
 <img height="600" alt="What the network used" src="screenshots/several-cells-checked.png" />
 
@@ -169,6 +188,10 @@ has something locked. After 5 minutes in a row without 4G or 5G it removes all l
 on that SIM (bands, RATs, NR mode, LTE, NR and EARFCN cell locks, operator), makes the
 phone search again, and shows a notification. **Time before unlocking** changes the 5
 minutes to anything from 1 to 180.
+
+If there is still no signal then, or after you remove the locks yourself, the app turns
+flight mode on for a few seconds, because a modem that has lost the signal for a while
+searches only now and then.
 
 <img height="600" alt="Time before unlocking" src="screenshots/unlock-time.png" />
 
