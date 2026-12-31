@@ -92,6 +92,31 @@ class SignalGuardTest {
         assertEquals("nothing to watch any more", emptySet<Int>(), watched)
     }
 
+    /** As it happened: locked, driven out of reach, everything unlocked, and still no signal for a while. */
+    @Test
+    fun unlockingAlsoMakesTheModemSearchAgain() {
+        lockEverything(); loseB3()
+        modem.givesUp = true
+        run(5.7)
+        time.run()
+        assertEquals(stock, modem.state)
+        assertEquals(1, engine.restarts)
+        assertEquals(28, modem.on!!.band)
+    }
+
+    @Test
+    fun theRadioIsOnlyRestartedWhenThatCanHelp() {
+        fun find(): Boolean { var r = false; scope.launch { r = engine.findSignal(1, 6_000) }; time.run(); return r }
+        assertTrue(find())
+        assertEquals("there is signal", 0, engine.restarts)
+        modem.inReach = emptySet(); modem.pick()
+        engine.simIn = false; assertFalse(find()); engine.simIn = true
+        engine.calling = true; assertFalse(find()); engine.calling = false
+        assertEquals("no SIM, or a call", 0, engine.restarts)
+        assertFalse("nothing in reach", find())
+        assertEquals(1, engine.restarts)
+    }
+
     @Test
     fun theTimeCanBeChosenAndChangedWhileItCounts() {
         minutes = 30

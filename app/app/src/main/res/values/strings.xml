@@ -346,8 +346,8 @@
     <string name="finder_interrupted">A speed test was cut short. Tap to put your settings back</string>
     <string name="stock_title">Restore everything to stock</string>
     <string name="stock_summary">Both SIMs: all bands on, every lock off</string>
-    <string name="stock_running">Restoring…</string>
-    <string name="stock_confirm">This turns on every band and network type, sets NR mode to SA/NSA and usage to voice-centric, and removes all cell, frequency and operator locks on both SIMs. Mobile data drops briefly, and the modem may restart.</string>
+    <string name="stock_running">Restoring and searching for signal…</string>
+    <string name="stock_confirm">This turns on every band and network type, sets NR mode to SA/NSA and usage to voice-centric, and removes all cell, frequency and operator locks on both SIMs. Mobile data drops briefly, and the modem may restart. If there is no signal afterwards, flight mode turns on for a few seconds to search again.</string>
     <string name="stock_button">Restore</string>
     <string name="stock_done">Everything is back to stock</string>
     <string name="stock_partial">Restored, but the modem kept: %1$s</string>
@@ -443,6 +443,19 @@
     <string name="plan_louder">%1$s is %2$s dB stronger on the same channel and drowns it out here. Making %1$s the primary will probably work better.</string>
     <string name="lock_in_call">Locked, but the phone stays on its cell during a call. Lock it again afterwards.</string>
     <string name="finder_in_call">Finish your phone call first: this would cut it off.</string>
+    <string name="profile_title">Saved profiles, tap one to apply it</string>
+    <string name="profile_save">Save as profile</string>
+    <string name="profile_name">Name</string>
+    <string name="profile_edit">Edit %1$s</string>
+    <string name="profile_edit_title">Edit profile</string>
+    <string name="profile_delete">Delete</string>
+    <string name="profile_empty">Enter a name</string>
+    <string name="profile_taken">Another profile has this name</string>
+    <string name="profile_replaces">Replaces the saved profile with this name</string>
+    <string name="info_forked_by">Forked by</string>
+    <string name="info_modified">A modified version of Qualcomm Band Menu with band aggregation tools</string>
+    <string name="info_updates">Check for updates</string>
+    <string name="info_fork_page">Fork page on GitHub</string>
     <string-array name="supported_language_tags">
         <item>en</item>
         <item>th</item>

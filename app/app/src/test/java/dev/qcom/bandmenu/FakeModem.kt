@@ -77,6 +77,7 @@ private class FakePrefs : SharedPreferences {
 }
 
 class FakeContext : ContextWrapper(null) {
+    override fun getApplicationContext(): Context = this
     private val files = mutableMapOf<String, SharedPreferences>()
     override fun getSharedPreferences(name: String, mode: Int) = files.getOrPut(name) { FakePrefs() }
 }
@@ -113,8 +114,10 @@ class FakeModem(private val time: VirtualTime, context: Context = FakeContext())
     var followsLteLock = true
     /** It reads the lock only when the radio starts. */
     var readsLockAtStart = false
+    /** Without signal it doesn't search again by itself. */
+    var givesUp = false
     private var lockAtStart = emptyList<LteCellLockEntry>()
-    fun restart() { lockAtStart = lteLock; on = null; pick() }
+    fun restart() { lockAtStart = lteLock; on = null; givesUp = false; pick() }
     private val activeLock get() = if (readsLockAtStart) lockAtStart else lteLock
     var fail: (String) -> String? = { null }
     var traffic = false
@@ -123,6 +126,7 @@ class FakeModem(private val time: VirtualTime, context: Context = FakeContext())
     private fun candidates() = lteCells.filter { it.band in state.lteBands && it.band in inReach }
         .let { c -> if (!followsLteLock || activeLock.isEmpty()) c else c.filter { l -> activeLock.any { it.earfcn == l.earfcn && it.pci == l.pci } } }
     fun pick() {
+        if (givesUp && on == null) return
         val new = if (RatType.LTE in state.ratMask) candidates().maxByOrNull { it.rsrp } else null
         if (new !== on) { on = new; since = time.ms }
     }
@@ -206,6 +210,8 @@ class FakeEngine(val time: VirtualTime, val modem: FakeModem, context: Context =
     SpeedEngine(context, modem, { modem.snapshot() }, time, { time.ms * 1_000_000 }) {
     var serversUp = true
     var calling = false
+    var simIn = true
+    override fun simReady(sim: Int) = simIn
     var restarts = 0
     override fun inCall() = calling
     override suspend fun restartRadio(): Boolean { restarts++; delay(4000); modem.restart(); return true }

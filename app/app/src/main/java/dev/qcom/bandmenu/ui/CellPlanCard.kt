@@ -10,6 +10,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -17,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import dev.qcom.bandmenu.CellPlan
 import dev.qcom.bandmenu.CellPlanner
 import dev.qcom.bandmenu.CellPlanner.Stage
+import dev.qcom.bandmenu.CellProfile
 import dev.qcom.bandmenu.LteCell
 import dev.qcom.bandmenu.PlanCell
 import dev.qcom.bandmenu.PlanStatus
@@ -31,12 +36,15 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 internal fun CellPlanCard(
     state: CellPlanner.State,
+    profiles: List<CellProfile>,
     onPrimary: (PlanCell) -> Unit,
     onClear: () -> Unit,
     onApply: () -> Unit,
     onUndo: () -> Unit
 ) {
     val plan = state.plan
+    var saving by remember { mutableStateOf(false) }
+    if (saving) SaveProfileDialog(plan) { saving = false }
     Card(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         Column(Modifier.padding(16.dp)) {
             if (plan.isEmpty) Secondary(stringResource(R.string.plan_help)) else {
@@ -94,6 +102,10 @@ internal fun CellPlanCard(
                     Stage.UNDOING -> R.string.finder_restoring
                     else -> R.string.plan_applying
                 }), style = MiuixTheme.textStyles.body1)
+            }
+            if (!plan.isEmpty && !state.busy && profiles.none { it.plan.sameCells(plan) }) {
+                Spacer(Modifier.height(12.dp))
+                TextButton(stringResource(R.string.profile_save), { saving = true }, modifier = Modifier.fillMaxWidth())
             }
             if (!plan.isEmpty || state.canUndo) {
                 Spacer(Modifier.height(12.dp))

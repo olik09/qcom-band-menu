@@ -103,6 +103,7 @@ class DaemonHolder(
 
     init {
         GuardSettings.load(context)
+        CellProfiles.load(context)
         ModemAccess.appOpened(guardLink)
         daemonManager.beforeLaunch = ModemAccess::yieldToApp
     }

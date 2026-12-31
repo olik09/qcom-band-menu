@@ -100,6 +100,7 @@ class SignalGuard(
         link.show(report)
         if (left.isEmpty()) stuck -= sim else stuck[sim] = left
         onUnlocked(sim, minutes(), left)
+        if (sim !in report.failed) link.engine.findSignal(sim, patienceMs = 20_000)
         return left.isEmpty() && sim !in report.failed
     }
 

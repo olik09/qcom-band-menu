@@ -63,6 +63,7 @@ import com.kyant.backdrop.effects.blur
 import dev.qcom.bandmenu.CellLockState
 import dev.qcom.bandmenu.CellPlan
 import dev.qcom.bandmenu.CellPlanner
+import dev.qcom.bandmenu.CellProfiles
 import dev.qcom.bandmenu.ModemTraits
 import dev.qcom.bandmenu.planCell
 import dev.qcom.bandmenu.ModemState
@@ -1385,8 +1386,14 @@ private fun CellLockTable(
         modifier = Modifier.fillMaxWidth()
     )
     Spacer(modifier = Modifier.height(8.dp))
+    val profiles by CellProfiles.list.collectAsState()
+    if (several) CellProfilesCard(profiles, planState.plan, enabled = !planState.busy) { saved ->
+        onPlan { saved }
+        onPlanApply()
+    }
     if (several) CellPlanCard(
         state = planState,
+        profiles = profiles,
         onPrimary = { c -> onPlan { it.primary(c) } },
         onClear = { onPlan { CellPlan() } },
         onApply = onPlanApply,

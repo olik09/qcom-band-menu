@@ -936,6 +936,7 @@ class MainActivity : ComponentActivity() {
                                 }
                                 snackbarIsError = errorMsg != null
                                 snackbarMessage = errorMsg ?: getString(R.string.msg_cleared_all, sim)
+                                if (errorMsg == null) daemonHolder.speedEngine.findSignal(sim, patienceMs = 6_000)
                             }
                         }
                     },
@@ -1374,6 +1375,7 @@ class MainActivity : ComponentActivity() {
                                     else getString(R.string.msg_reset_defaults, sim)
                                 if (errorMsg == null && firstError == null) {
                                     AppLog.i(TAG, "Reset SIM $sim: success")
+                                    daemonHolder.speedEngine.findSignal(sim, patienceMs = 6_000)
                                 }
                             }
                         }

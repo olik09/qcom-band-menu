@@ -1,5 +1,6 @@
 package dev.qcom.bandmenu.ui
 
+import android.app.Activity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,14 +25,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.qcom.bandmenu.AppLanguage
+import dev.qcom.bandmenu.AppLog
 import dev.qcom.bandmenu.BuildConfig
 import dev.qcom.bandmenu.DisplayScale
 import dev.qcom.bandmenu.R
-import android.app.Activity
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.DropdownItem
@@ -40,11 +43,15 @@ import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.More
 import top.yukonga.miuix.kmp.menu.WindowIconDropdownMenu
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowListPopup
+
+/** This fork, and where its updates are. */
+private const val FORK_PAGE = "https://github.com/olik09/qcom-band-menu"
 
 @Composable
 fun InfoScreen(
@@ -121,6 +128,31 @@ fun InfoScreen(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth()
             )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            SmallTitle(stringResource(R.string.info_forked_by))
+            Text(
+                "@olik09",
+                style = MiuixTheme.textStyles.title2,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            // GPL-3.0, section 5a: a modified version says that it is one.
+            Text(
+                stringResource(R.string.info_modified),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            val links = LocalUriHandler.current
+            // Without a browser there is nothing to open it.
+            fun open(url: String) { runCatching { links.openUri(url) }.onFailure { AppLog.w("Info", "can't open $url: ${it.message}") } }
+            TextButton(stringResource(R.string.info_updates), { open("$FORK_PAGE/releases") }, modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.textButtonColorsPrimary())
+            Spacer(modifier = Modifier.height(8.dp))
+            TextButton(stringResource(R.string.info_fork_page), { open(FORK_PAGE) }, modifier = Modifier.fillMaxWidth())
 
             Spacer(modifier = Modifier.height(16.dp))
 

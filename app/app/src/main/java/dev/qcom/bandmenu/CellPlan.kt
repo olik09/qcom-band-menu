@@ -45,6 +45,12 @@ data class CellPlan(val lte: List<PlanCell> = emptyList(), val nr: List<PlanCell
     /** Adds [c] as the last one of its RAT, or takes it out. */
     fun toggle(c: PlanCell) = edit(c.rat) { l -> if (l.any { it.same(c) }) l.filterNot { it.same(c) } else l + c }
 
+    /** The same cells in the same roles; the order of the secondaries is the network's anyway. */
+    fun sameCells(o: CellPlan): Boolean {
+        fun key(l: List<PlanCell>) = l.firstOrNull()?.let { it.channel to it.pci } to l.drop(1).map { it.channel to it.pci }.toSet()
+        return !isEmpty && key(lte) == key(o.lte) && key(nr) == key(o.nr)
+    }
+
     /** Moves [c] to the front. */
     fun primary(c: PlanCell) = edit(c.rat) { l -> l.filter { it.same(c) } + l.filterNot { it.same(c) } }
 

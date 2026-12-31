@@ -2488,10 +2488,10 @@ en = Restore everything to stock
 en = Both SIMs: all bands on, every lock off
 
 [stock.running]
-en = Restoring…
+en = Restoring and searching for signal…
 
 [stock.confirm]
-en = This turns on every band and network type, sets NR mode to SA/NSA and usage to voice-centric, and removes all cell, frequency and operator locks on both SIMs. Mobile data drops briefly, and the modem may restart.
+en = This turns on every band and network type, sets NR mode to SA/NSA and usage to voice-centric, and removes all cell, frequency and operator locks on both SIMs. Mobile data drops briefly, and the modem may restart. If there is no signal afterwards, flight mode turns on for a few seconds to search again.
 
 [stock.button]
 en = Restore
@@ -2787,4 +2787,47 @@ en = Locked, but the phone stays on its cell during a call. Lock it again afterw
 
 [finder.in_call]
 en = Finish your phone call first: this would cut it off.
+
+# ── Saved profiles of several cells ──
+
+[profile.title]
+en = Saved profiles, tap one to apply it
+
+[profile.save]
+en = Save as profile
+
+[profile.name]
+en = Name
+
+[profile.edit]
+en = Edit {name}
+
+[profile.edit_title]
+en = Edit profile
+
+[profile.delete]
+en = Delete
+
+[profile.empty]
+en = Enter a name
+
+[profile.taken]
+en = Another profile has this name
+
+[profile.replaces]
+en = Replaces the saved profile with this name
+
+# ── This fork, on the Info page ──
+
+[info.forked_by]
+en = Forked by
+
+[info.modified]
+en = A modified version of Qualcomm Band Menu with band aggregation tools
+
+[info.updates]
+en = Check for updates
+
+[info.fork_page]
+en = Fork page on GitHub
 

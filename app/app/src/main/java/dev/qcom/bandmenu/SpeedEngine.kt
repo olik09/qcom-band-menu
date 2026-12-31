@@ -85,6 +85,9 @@ open class SpeedEngine(
 
     private val audio = context.getSystemService(AudioManager::class.java)
 
+    /** A SIM is in and on; without one there is no signal to find. */
+    open fun simReady(sim: Int): Boolean = runCatching { telephony.getSimState(sim - 1) == TelephonyManager.SIM_STATE_READY }.getOrDefault(true)
+
     /** A phone call is on, which most changes here would cut off. */
     open fun inCall(): Boolean = runCatching { audio.mode == AudioManager.MODE_IN_CALL }.getOrDefault(false)
 
@@ -397,7 +400,8 @@ open class SpeedEngine(
      * still off. So the current band is taken away for a moment.
      */
     suspend fun lookAround(sim: Int, m: ModemTraits) {
-        val on = sampler(sim)?.let(::primaryLteBand) ?: return
+        val on = sampler(sim)?.let(::primaryLteBand)
+        if (on == null) { findSignal(sim, patienceMs = 6_000); return }
         val now = read(sim) ?: return
         val others = now.state.lteBands - on
         // Pinned on purpose, or nowhere else to go.
@@ -421,7 +425,30 @@ open class SpeedEngine(
     suspend fun returnFrom(sim: Int, m: ModemTraits, before: Int?) {
         delay(2000)
         val on = sampler(sim)?.let(::primaryLteBand)
-        if (before != null && on != null && on != before) lookAround(sim, m)
+        if (before != null && on == null) findSignal(sim, patienceMs = 15_000)
+        else if (before != null && on != before) lookAround(sim, m)
+    }
+
+    /**
+     * For a phone without 4G or 5G after its locks came off. A modem that has
+     * searched in vain for a while searches again only now and then, however
+     * many bands it has just been given back. So it gets [patienceMs] to do it
+     * by itself, then the radio is restarted, which searches at once.
+     * Returns whether there is 4G or 5G.
+     */
+    suspend fun findSignal(sim: Int, patienceMs: Long): Boolean {
+        suspend fun back(ms: Long): Boolean {
+            val t0 = nanos()
+            do {
+                if (sampler(sim)?.mode in DATA_MODES) return true
+                delay(500)
+            } while (elapsedMs(t0) < ms)
+            return false
+        }
+        if (back(patienceMs)) return true
+        if (!simReady(sim) || inCall()) return false
+        AppLog.i(TAG, "SIM $sim: no signal")
+        return restartRadio() && back(45_000)
     }
 
     /** What [moveTo] came to: whether the phone is on the cell, and the one it is on. [call] = not tried, because of a call. */
