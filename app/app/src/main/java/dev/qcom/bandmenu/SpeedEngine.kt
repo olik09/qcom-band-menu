@@ -176,6 +176,7 @@ open class SpeedEngine(
 
     /** Whether mobile data really gets through, whatever the download servers do. */
     open suspend fun online(cellular: Cellular): Boolean = withContext(io) {
+        val said = mutableListOf<String>()
         fun ask(network: Network, url: String): Int? {
             var conn: HttpURLConnection? = null
             return try {
@@ -184,16 +185,28 @@ open class SpeedEngine(
                 conn.readTimeout = 4000
                 conn.useCaches = false
                 conn.instanceFollowRedirects = false
-                conn.responseCode
-            } catch (_: Exception) { null } finally { runCatching { conn?.disconnect() } }
+                conn.responseCode.also { said += "$network $it" }
+            } catch (e: Exception) {
+                said += "$network ${e.javaClass.simpleName}: ${e.message?.take(80)}"
+                null
+            } finally { runCatching { conn?.disconnect() } }
         }
         val own = ownCheck
         for (n in cellular.candidates()) {
             val codes = if (own != null) listOfNotNull(ask(n, own)) else CHECKS.asSequence().map { ask(n, it) }.onEach { signIn = it != null && it != 204 }
                 .takeWhileInclusive { it != 204 }.filterNotNull().toList()
-            if (if (own != null) codes.any { it < 500 } else 204 in codes) { cellular.use(n); return@withContext true }
+            if (if (own != null) codes.any { it < 500 } else 204 in codes) { cellular.use(n); note("ok on $n"); return@withContext true }
         }
+        note("no answer, blocked=${cellular.blocked}: ${said.ifEmpty { listOf("no mobile network") }.joinToString("; ")}")
         false
+    }
+
+    /** What the last check came to, for the debug log: only when that changes, as it's asked twice a second. */
+    @Volatile private var noted = ""
+    private fun note(what: String) {
+        if (what == noted) return
+        noted = what
+        AppLog.i(TAG, "mobile data: $what")
     }
 
     private fun <T> Sequence<T>.takeWhileInclusive(go: (T) -> Boolean) = sequence { for (x in this@takeWhileInclusive) { yield(x); if (!go(x)) break } }
