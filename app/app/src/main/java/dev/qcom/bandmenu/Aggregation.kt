@@ -4,6 +4,7 @@ import dev.qcom.bandmenu.network.Carrier
 import dev.qcom.bandmenu.network.NetworkSnapshot
 import dev.qcom.bandmenu.network.Rat
 import dev.qcom.bandmenu.network.ServiceMode
+import dev.qcom.bandmenu.network.nrBandLabelForArfcn
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -119,10 +120,10 @@ data class Aggregate(
 fun aggregateOf(s: NetworkSnapshot): Aggregate? {
     val all: List<Pair<String?, Double?>> = when (s.mode) {
         ServiceMode.LTE -> s.carrierGroups.firstOrNull()?.carriers.orEmpty().filter(::inUse).map { it.band to it.bandwidthMhz }
-        ServiceMode.NR_NSA -> s.endc?.carriers.orEmpty().filter(::inUse).map { it.band to it.bandwidthMhz }
+        ServiceMode.NR_NSA -> s.endc?.carriers.orEmpty().filter(::inUse).map { bandName(it) to it.bandwidthMhz }
         ServiceMode.NR_SA -> {
             val group = s.carrierGroups.firstOrNull()
-            val listed = group?.carriers.orEmpty().map { (it.band ?: it.role) to it.bandwidthMhz }
+            val listed = group?.carriers.orEmpty().map { (bandName(it) ?: it.role) to it.bandwidthMhz }
             // Without DIAG the group lists only the SCells; the PCell is in its card.
             if (group?.nrTable == true) listed else {
                 val card = s.cells.firstOrNull { it.rat == Rat.NR }
@@ -139,7 +140,7 @@ fun aggregateOf(s: NetworkSnapshot): Aggregate? {
         ServiceMode.LTE -> s.carrierGroups.firstOrNull()?.carriers.orEmpty()
         ServiceMode.NR_NSA -> s.endc?.carriers.orEmpty()
         else -> emptyList()
-    }.filterNot(::inUse).mapNotNull { it.band }.joinToString(" + ")
+    }.filterNot(::inUse).mapNotNull(::bandName).joinToString(" + ")
     return Aggregate(
         ready = idle,
         carriers = all.size,
@@ -148,6 +149,14 @@ fun aggregateOf(s: NetworkSnapshot): Aggregate? {
         bands = all.joinToString(" + ") { (band, _) -> band?.takeIf { it != "–" } ?: "?" }
     )
 }
+
+/**
+ * A carrier's band; an NR one the modem hasn't named gets both bands its
+ * frequency lies in, "n77/78" (3.5 GHz), rather than nothing.
+ */
+private fun bandName(c: Carrier): String? = c.band?.takeIf { it != "–" && it != "n?" }
+    ?: if (c.nr != null || c.role == "SCG" || c.band != null)
+        nrBandLabelForArfcn(c.channel.substringBefore(' ').toLongOrNull() ?: 0L) else null
 
 /** Switched on, or with data in the last window: DIAG gives the state of one
  *  moment, and a secondary goes off and on many times during a download. */

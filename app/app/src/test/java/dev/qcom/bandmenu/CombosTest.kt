@@ -166,4 +166,14 @@ class CombosTest {
         assertEquals(b28, primaryLteCell(snap(ServiceMode.LTE, listOf(p))))
         assertNull(primaryLteCell(snap(ServiceMode.NR_SA, listOf(p))))
     }
+
+    @Test
+    fun unnamedNrCarrierGetsItsFrequencysBands() {
+        // 3.6 GHz as DIAG lists it before the modem names the band; it read "B3 + ? + n40".
+        val scg = c("SCG", null, "640704", 100, -100.0, null)
+        val s = snap(ServiceMode.NR_NSA, listOf(p), listOf(p, scg, c("S1", "n40", "462270", 855, -102.0, null)))
+        assertEquals("B28 + n77/78 + n40", aggregateOf(s)!!.bands)
+        assertTrue(res(Combo(setOf(28), setOf(40, 78)), 211.0, "B28 + n77/78 + n40").full)
+        assertFalse(res(Combo(setOf(28), setOf(41)), 211.0, "B28 + n77/78").full)
+    }
 }

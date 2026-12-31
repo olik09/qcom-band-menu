@@ -173,7 +173,9 @@ data class ComboResult(
 
     /** Every band asked for was in use at once. */
     val full: Boolean get() {
-        val used = aggregate?.bands?.split(" + ").orEmpty().toSet()
+        val used = aggregate?.bands?.split(" + ").orEmpty()
+            // "n77/78" stands for either.
+            .flatMap { b -> if ('/' in b) b.removePrefix("n").split('/').map { "n$it" } else listOf(b) }.toSet()
         return failure == null && combo.label.split(" + ").all { it in used }
     }
 
