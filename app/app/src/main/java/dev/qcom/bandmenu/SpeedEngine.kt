@@ -6,7 +6,6 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.telephony.TelephonyManager
-import dev.qcom.bandmenu.network.NetworkMonitor
 import dev.qcom.bandmenu.network.NetworkSnapshot
 import dev.qcom.bandmenu.network.ServiceMode
 import java.io.IOException
@@ -16,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
@@ -40,7 +40,15 @@ class ModemTraits(val hardware: HardwareBands, val independentNr: Boolean, val n
  * the first change and forgotten once they are back, so a run the system kills
  * can still be undone ([interrupted]). Callers hold the modem lock.
  */
-class SpeedEngine(context: Context, private val daemon: DaemonManager, private val monitor: NetworkMonitor) {
+open class SpeedEngine(
+    context: Context,
+    private val daemon: DaemonManager,
+    /** One reading of a SIM, null if it failed ([dev.qcom.bandmenu.network.NetworkMonitor.sample]). */
+    private val sampler: suspend (Int) -> NetworkSnapshot?,
+    // The tests run on simulated time.
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val nanos: () -> Long = System::nanoTime
+) {
 
     /** One SIM's settings and locks as read back. */
     data class Reading(val sim: Int, val state: SimState, val locks: CellLockState)
@@ -48,6 +56,8 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
     class Servers(val urls: List<String>, /** Why there are none. */ val error: String?)
 
     class Measured(val mbps: Double?, val aggregate: Aggregate?, val mode: ServiceMode?, val error: String?)
+
+    private fun elapsedMs(t0: Long) = (nanos() - t0) / 1_000_000
 
     private val cm = context.getSystemService(ConnectivityManager::class.java)
     private val telephony = context.getSystemService(TelephonyManager::class.java)
@@ -71,7 +81,7 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
     /** The mobile data switch; true when it can't be read. */
     fun dataEnabled(): Boolean = runCatching { telephony.isDataEnabled }.getOrDefault(true)
 
-    suspend fun sample(sim: Int): NetworkSnapshot? = monitor.sample(sim)
+    suspend fun sample(sim: Int): NetworkSnapshot? = sampler(sim)
 
     /**
      * The servers to measure against, fastest first: the user's own if it
@@ -79,9 +89,9 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
      * sees only a connection or two per test: one alone took the first test and
      * then stopped answering. Meant to run before any setting is changed.
      */
-    suspend fun chooseServers(own: String, cellular: Cellular): Servers {
-        val t0 = System.nanoTime()
-        while (cellular.network == null || !online(cellular)) {
+    open suspend fun chooseServers(own: String, cellular: Cellular): Servers {
+        val t0 = nanos()
+        while (!cellular.up || !online(cellular)) {
             if (elapsedMs(t0) > 20_000) return Servers(emptyList(), "no mobile data")
             delay(500)
         }
@@ -96,7 +106,7 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
     }
 
     /** Whether mobile data really gets through, whatever the download servers do. */
-    suspend fun online(cellular: Cellular): Boolean = withContext(Dispatchers.IO) {
+    open suspend fun online(cellular: Cellular): Boolean = withContext(io) {
         CHECKS.any { url ->
             var conn: HttpURLConnection? = null
             try {
@@ -113,10 +123,10 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
     private suspend fun probe(url: String, cellular: Cellular): Pair<Double, String?> = coroutineScope {
         val bytes = AtomicLong()
         val lastError = arrayOfNulls<String>(1)
-        val t0 = System.nanoTime()
-        val workers = List(2) { launch(Dispatchers.IO) { stream(listOf(url), 0, cellular, bytes, PROBE_BYTES) { lastError[0] = it } } }
+        val t0 = nanos()
+        val workers = List(2) { launch(io) { stream(listOf(url), 0, cellular, bytes, PROBE_BYTES) { lastError[0] = it } } }
         while (elapsedMs(t0) < PROBE_MS && bytes.get() < PROBE_BYTES && workers.any { it.isActive }) delay(50)
-        val mbps = bytes.get() * 8_000.0 / (System.nanoTime() - t0)
+        val mbps = bytes.get() * 8_000.0 / (nanos() - t0)
         workers.forEach { it.cancel() }
         closeAll()
         mbps to if (bytes.get() == 0L) lastError[0] ?: "timeout" else null
@@ -132,11 +142,11 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
     ): Boolean {
         // The old registration still reads as service right after the write.
         if (settle) delay(SETTLE_MS)
-        val t0 = System.nanoTime()
+        val t0 = nanos()
         while (elapsedMs(t0) < timeoutMs) {
-            val s = monitor.sample(sim)
+            val s = sampler(sim)
             // Registered isn't enough: right after a change data can still be dead.
-            if (s != null && s.mode in DATA_MODES && cellular.network != null &&
+            if (s != null && s.mode in DATA_MODES && cellular.up &&
                 (wanted(s) || elapsedMs(t0) > preferredMs) && online(cellular)) return true
             delay(500)
         }
@@ -151,12 +161,12 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
         val limit = megabytes * 1_000_000L
         val bytes = AtomicLong()
         val lastError = arrayOfNulls<String>(1)
-        val workers = List(STREAMS) { i -> launch(Dispatchers.IO) { stream(servers, i, cellular, bytes, limit) { lastError[0] = it } } }
+        val workers = List(STREAMS) { i -> launch(io) { stream(servers, i, cellular, bytes, limit) { lastError[0] = it } } }
         // The carriers under load: idle, the network drops the secondary ones.
         var best: Pair<ServiceMode, Aggregate?>? = null
         val watcher = launch {
             while (isActive) {
-                monitor.sample(sim)?.takeIf { it.mode in DATA_MODES }?.let { s ->
+                sampler(sim)?.takeIf { it.mode in DATA_MODES }?.let { s ->
                     onSnapshot(s)
                     val now = s.mode to aggregateOf(s)
                     if (best == null || rank(now) > rank(best!!)) best = now
@@ -164,15 +174,15 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
                 delay(300)
             }
         }
-        val t0 = System.nanoTime()
+        val t0 = nanos()
         val samples = mutableListOf(0L to 0L)
         // The time counts from the first data, not from the first connection attempt.
         var dataAt = 0L
         while (bytes.get() < limit && workers.any { it.isActive }) {
             if (dataAt == 0L) { if (elapsedMs(t0) > FIRST_BYTE_MS) break } else if (elapsedMs(dataAt) > MEASURE_MS) break
             delay(200)
-            if (dataAt == 0L && bytes.get() > 0) dataAt = System.nanoTime()
-            samples += (System.nanoTime() - t0) to bytes.get()
+            if (dataAt == 0L && bytes.get() > 0) dataAt = nanos()
+            samples += (nanos() - t0) to bytes.get()
             onRate(rateMbps(samples.takeLast(6)))
         }
         workers.forEach { it.cancel() }
@@ -195,7 +205,7 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
      * reached in all. It starts on server number [first] and moves to the next
      * whenever one fails; one that refuses (HTTP 4xx) isn't asked again.
      */
-    private suspend fun stream(servers: List<String>, first: Int, cellular: Cellular, bytes: AtomicLong, limit: Long, onError: (String) -> Unit) {
+    protected open suspend fun stream(servers: List<String>, first: Int, cellular: Cellular, bytes: AtomicLong, limit: Long, onError: (String) -> Unit) {
         val buf = ByteArray(64 * 1024)
         val left = servers.toMutableList()
         var at = first
@@ -204,7 +214,7 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
             var conn: HttpURLConnection? = null
             try {
                 val sep = if ('?' in url) '&' else '?'
-                val target = URL("$url${sep}run=${System.nanoTime()}_${Random.nextInt(32768)}")
+                val target = URL("$url${sep}run=${nanos()}_${Random.nextInt(32768)}")
                 // Bound to mobile data, or a phone on Wi-Fi would measure the Wi-Fi.
                 val network = cellular.network ?: throw IOException("no mobile data")
                 conn = network.openConnection(target) as HttpURLConnection
@@ -243,7 +253,7 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
     // ── Modem ────────────────────────────────────────────────────────────
 
     /** Selects [sim] and reads its settings; null when they can't be read. */
-    suspend fun read(sim: Int): Reading? = withContext(Dispatchers.IO) {
+    suspend fun read(sim: Int): Reading? = withContext(io) {
         runCatching { bind(sim) }.getOrNull()?.takeIf { it.state.ratMask.isNotEmpty() }
     }
 
@@ -254,7 +264,7 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
     }
 
     /** Null when the modem took everything, else what it said. */
-    suspend fun apply(sim: Int, state: SimState, m: ModemTraits): String? = withContext(Dispatchers.IO) {
+    suspend fun apply(sim: Int, state: SimState, m: ModemTraits): String? = withContext(io) {
         try {
             val target = BandValidator.validateSimState(state, m.hardware)
             val current = bind(sim).state
@@ -281,7 +291,7 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
      * Makes the LTE cell lock of the SIM selected last be [want] (empty = no
      * lock). Written only when it differs. Null when done, else what went wrong.
      */
-    suspend fun lockLte(want: List<LteCellLockEntry>, have: List<LteCellLockEntry>): String? = withContext(Dispatchers.IO) {
+    suspend fun lockLte(want: List<LteCellLockEntry>, have: List<LteCellLockEntry>): String? = withContext(io) {
         if (want.toSet() == have.toSet()) return@withContext null
         try {
             val resp = JsonStateParser.parseResponse(
@@ -294,9 +304,13 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
     }
 
     /** On disk before the modem changes, hence commit(). */
-    suspend fun save(original: Reading) = withContext(Dispatchers.IO) {
+    suspend fun save(original: Reading) = withContext(io) {
         val lock = original.locks.lte.locks.joinToString(";") { "${it.earfcn}:${it.pci}" }
-        prefs.edit().putString(key(original.sim), SimStateCodec.encode(original.state)).putString(lockKey(original.sim), lock).commit()
+        prefs.edit().putString(key(original.sim), SimStateCodec.encode(original.state)).putString(lockKey(original.sim), lock).apply {
+            // A lock that can't be set again from its reading is never taken off, so it isn't saved either.
+            val nr = NrLockCodec.encode(original.locks.nr)
+            if (nr == null) remove(nrLockKey(original.sim)) else putString(nrLockKey(original.sim), nr)
+        }.commit()
     }
 
     /** False when the settings aren't back; they are then kept for [restoreInterrupted]. */
@@ -308,13 +322,18 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
             val (earfcn, pci) = e.split(':').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 } ?: return@mapNotNull null
             LteCellLockEntry(pci = pci, earfcn = earfcn)
         }
+        val nrLock = prefs.getString(nrLockKey(sim), null)
         repeat(3) { attempt ->
-            // The lock first: with it on, the bands may have no cell to use.
-            var error = read(sim)?.let { now -> lock?.let { lockLte(it, now.locks.lte.locks) } }
+            // The locks first: with them on, the bands may have no cell to use.
+            val was = read(sim)
+            var error = was?.let { now -> lock?.let { lockLte(it, now.locks.lte.locks) } }
+            val nrWrong = nrLock != null && was != null && NrLockCodec.encode(was.locks.nr) != nrLock
+            if (nrWrong) error = lockNr(null, was!!.locks.nr) ?: error
             error = apply(sim, original, m) ?: error
+            if (nrWrong && nrLock!!.isNotEmpty()) error = setNrLock(nrLock) ?: error
             val now = read(sim)
             now?.let(::publish)
-            if (error == null && now != null && (lock == null || now.locks.lte.locks.toSet() == lock.toSet()) &&
+            if (error == null && now != null && (nrLock == null || NrLockCodec.encode(now.locks.nr) == nrLock) && (lock == null || now.locks.lte.locks.toSet() == lock.toSet()) &&
                 sameSettings(BandValidator.validateSimState(now.state, m.hardware), BandValidator.validateSimState(original, m.hardware), m.independentNr)
             ) {
                 forget(sim)
@@ -335,7 +354,7 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
     suspend fun openAll(sim: Int, m: ModemTraits, bands: SimBandFilter): String? {
         val now = read(sim) ?: return "SIM $sim"
         var error = lockLte(emptyList(), now.locks.lte.locks)
-        if (now.locks.nr.active) error = withContext(Dispatchers.IO) {
+        if (now.locks.nr.active) error = withContext(io) {
             runCatching { JsonStateParser.parseResponse(daemon.nrCellLockClear()) }
                 .fold({ r -> if (r.ok) null else r.error?.message ?: "cell lock" }, { it.message ?: "cell lock" })
         } ?: error
@@ -353,7 +372,7 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
      * still off. So the current band is taken away for a moment.
      */
     suspend fun lookAround(sim: Int, m: ModemTraits) {
-        val on = monitor.sample(sim)?.let(::primaryLteBand) ?: return
+        val on = sampler(sim)?.let(::primaryLteBand) ?: return
         val now = read(sim) ?: return
         val others = now.state.lteBands - on
         // Pinned on purpose, or nowhere else to go.
@@ -361,10 +380,10 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
         save(now)
         try {
             if (apply(sim, now.state.copy(lteBands = others), m) == null) {
-                val t0 = System.nanoTime()
+                val t0 = nanos()
                 while (elapsedMs(t0) < LOOK_AROUND_MS) {
                     delay(500)
-                    val band = monitor.sample(sim)?.let(::primaryLteBand)
+                    val band = sampler(sim)?.let(::primaryLteBand)
                     if (band != null && band != on) break
                 }
             }
@@ -376,7 +395,7 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
     /** After tests: a new search if they left the phone on another LTE band than [before]. */
     suspend fun returnFrom(sim: Int, m: ModemTraits, before: Int?) {
         delay(2000)
-        val on = monitor.sample(sim)?.let(::primaryLteBand)
+        val on = sampler(sim)?.let(::primaryLteBand)
         if (before != null && on != null && on != before) lookAround(sim, m)
     }
 
@@ -394,13 +413,13 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
     suspend fun moveTo(sim: Int, want: LteCellLockEntry, m: ModemTraits): Moved {
         var on: LteCell? = null
         suspend fun there(ms: Long): Boolean {
-            val t0 = System.nanoTime()
+            val t0 = nanos()
             do {
-                on = monitor.sample(sim)?.let(::primaryLteCell)
+                on = sampler(sim)?.let(::primaryLteCell)
                 if (on?.earfcn == want.earfcn && on?.pci == want.pci) {
                     // Twice in a row: a handover back can follow at once.
                     delay(1000)
-                    on = monitor.sample(sim)?.let(::primaryLteCell) ?: on
+                    on = sampler(sim)?.let(::primaryLteCell) ?: on
                     if (on?.earfcn == want.earfcn && on?.pci == want.pci) return true
                 }
                 delay(500)
@@ -408,18 +427,24 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
             return false
         }
         if (there(3_000)) return Moved(true, on)
-        withContext(Dispatchers.IO) { runCatching { bind(sim); daemon.reattach() } }
+        withContext(io) { runCatching { bind(sim); daemon.reattach() } }
         if (there(7_000)) return Moved(true, on)
 
-        val now = read(sim)?.state
+        val reading = read(sim)
+        val now = reading?.state
         val band = on?.band
         if (now != null && band != null) {
             // Every other band the modem has, if this one is all that's allowed.
             val others = (now.lteBands - band).ifEmpty { m.hardware.lte - band }
+            // Saved like a test's, in case the app is closed in these seconds; during a test the original is.
+            val mine = !prefs.contains(key(sim))
+            if (mine) save(reading)
             try {
                 if (others.isNotEmpty() && apply(sim, now.copy(lteBands = others), m) == null) delay(3_000)
             } finally {
-                withContext(NonCancellable) { if (apply(sim, now, m) != null) apply(sim, now, m) }
+                withContext(NonCancellable) {
+                    if (mine) restore(sim, m) else if (apply(sim, now, m) != null) apply(sim, now, m)
+                }
             }
             if (there(10_000)) return Moved(true, on)
         }
@@ -427,11 +452,20 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
         return Moved(false, on)
     }
 
-    /** The main cell a chosen combination locked, so that choosing other bands later can release it; null = none. */
-    fun rememberMain(sim: Int, cell: LteCellLockEntry?, nrArfcn: Long? = null) = prefs.edit().apply {
-        if (cell == null) remove(mainKey(sim)) else putString(mainKey(sim), "${cell.earfcn}:${cell.pci}")
-        if (nrArfcn == null) remove(nrMainKey(sim)) else putLong(nrMainKey(sim), nrArfcn)
+    /** Main cells the app locked for a choice of bands, so that choosing others later can release them. */
+    data class Mains(val lte: LteCellLockEntry? = null, val nrArfcn: Long? = null)
+
+    fun mains(sim: Int) = Mains(
+        prefs.getString(mainKey(sim), null)?.split(':')?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == 2 }?.let { (e, p) -> LteCellLockEntry(pci = p, earfcn = e) },
+        prefs.getLong(nrMainKey(sim), 0L).takeIf { it > 0 }
+    )
+
+    fun rememberMains(sim: Int, m: Mains) = prefs.edit().apply {
+        if (m.lte == null) remove(mainKey(sim)) else putString(mainKey(sim), "${m.lte.earfcn}:${m.lte.pci}")
+        if (m.nrArfcn == null) remove(nrMainKey(sim)) else putLong(nrMainKey(sim), m.nrArfcn)
     }.apply()
+
+    fun rememberMain(sim: Int, cell: LteCellLockEntry?) = rememberMains(sim, Mains(cell))
 
     /** Locks NR to [want], the cell if its PCI is known and else the frequency; null removes a lock in [have]. */
     suspend fun lockNr(want: PlanCell?, have: NrCellLockState): String? {
@@ -446,19 +480,13 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
         }
     }
 
-    /** Puts a single-cell or frequency lock back; other kinds can't be read back whole. */
-    suspend fun relockNr(old: NrCellLockState): String? {
-        if (!old.active) return null
-        val pci = old.pciLock?.takeIf { old.type == "pci" }
-        val freq = old.arfcnLock?.firstOrNull()?.takeIf { old.type == "arfcn" }
-        return when {
-            pci != null -> pci.bands.firstOrNull()?.let { b -> sendNr { daemon.nrCellLockPciSet(pci.arfcn, pci.pci, pci.scsKhz, b) } } ?: "band"
-            freq != null -> sendNr { daemon.nrCellLockArfcnSet(freq.arfcn, freq.scsKhz) }
-            else -> old.type
-        }
+    /** Sets the lock [NrLockCodec] wrote down. */
+    private suspend fun setNrLock(text: String): String? {
+        val n = text.split(' ').drop(1).mapNotNull { it.toIntOrNull() }
+        return sendNr { if (n.size == 4) daemon.nrCellLockPciSet(n[0], n[1], n[2], n[3]) else daemon.nrCellLockArfcnSet(n[0], n[1]) }
     }
 
-    private suspend fun sendNr(send: () -> org.json.JSONObject): String? = withContext(Dispatchers.IO) {
+    private suspend fun sendNr(send: () -> org.json.JSONObject): String? = withContext(io) {
         try {
             val r = JsonStateParser.parseResponse(send())
             if (r.ok) null else r.error?.message ?: "5G cell lock"
@@ -471,15 +499,14 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
      * on the Cell-Lock page is left alone.
      */
     suspend fun dropMain(sim: Int) {
-        val lte = prefs.getString(mainKey(sim), null)
-        val nr = prefs.getLong(nrMainKey(sim), 0L)
-        if (lte == null && nr == 0L) return
+        val (lte, nr) = mains(sim)
+        if (lte == null && nr == null) return
         val now = read(sim) ?: return
         var error: String? = null
         val locks = now.locks.lte.locks
-        if (lte != null && locks.singleOrNull()?.let { "${it.earfcn}:${it.pci}" } == lte) error = lockLte(emptyList(), locks)
+        if (lte != null && locks.singleOrNull() == lte) error = lockLte(emptyList(), locks)
         val held = now.locks.nr.takeIf { it.active }?.let { l -> (l.pciLock?.takeIf { it.arfcn > 0 }?.arfcn ?: l.arfcnLock?.firstOrNull()?.arfcn)?.toLong() }
-        if (nr != 0L && held == nr) error = lockNr(null, now.locks.nr) ?: error
+        if (nr != null && held == nr) error = lockNr(null, now.locks.nr) ?: error
         AppLog.i(TAG, "SIM $sim: chosen main cells released (4G $lte, 5G $nr)${error?.let { ", failed: $it" } ?: ""}")
         read(sim)?.let(::publish)
         if (error == null) rememberMain(sim, null)
@@ -488,28 +515,32 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
     fun publish(r: Reading) { _changed.tryEmit(r) }
 
     fun forget(sim: Int) {
-        prefs.edit().remove(key(sim)).remove(lockKey(sim)).apply()
+        prefs.edit().remove(key(sim)).remove(lockKey(sim)).remove(nrLockKey(sim)).apply()
         _interrupted.update { it - sim }
     }
 
     /** Off the main thread: closing a TLS socket writes to it, which Android refuses there. */
-    suspend fun closeAll() = withContext(NonCancellable + Dispatchers.IO) {
+    suspend fun closeAll() = withContext(NonCancellable + io) {
         open.forEach { runCatching { it.disconnect() } }
         open.clear()
     }
 
+    /** Mobile data, held up until [Cellular.stop]. */
+    open fun cellular(): Cellular = Cellular().also { it.start() }
+
     /** Follows the mobile data network, which goes away and comes back as settings change. */
-    inner class Cellular : ConnectivityManager.NetworkCallback() {
+    open inner class Cellular : ConnectivityManager.NetworkCallback() {
         @Volatile var network: Network? = null
             private set
+        open val up: Boolean get() = network != null
 
-        fun start() = cm.requestNetwork(
+        open fun start() = cm.requestNetwork(
             NetworkRequest.Builder()
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR).build(), this
         )
 
-        fun stop() { runCatching { cm.unregisterNetworkCallback(this) } }
+        open fun stop() { runCatching { cm.unregisterNetworkCallback(this) } }
 
         override fun onAvailable(n: Network) { network = n }
         override fun onLost(n: Network) { if (network == n) network = null }
@@ -545,8 +576,19 @@ class SpeedEngine(context: Context, private val daemon: DaemonManager, private v
         private fun key(sim: Int) = "original_sim$sim"
         private fun nrMainKey(sim: Int) = "nr_main_sim$sim"
         private fun mainKey(sim: Int) = "main_cell_sim$sim"
+        private fun nrLockKey(sim: Int) = "original_nr_lock_sim$sim"
         private fun lockKey(sim: Int) = "original_lock_sim$sim"
-        private fun elapsedMs(t0: Long) = (System.nanoTime() - t0) / 1_000_000
+    }
+}
+
+/** An NR cell lock as text, to set it again later: "pci ARFCN PCI SCS BAND" or "arfcn ARFCN SCS". */
+internal object NrLockCodec {
+    /** "" = no lock; null = one that a reading doesn't give in full (several cells, gNBs). */
+    fun encode(l: NrCellLockState): String? {
+        if (!l.active) return ""
+        if (l.type == "multi_pci" || l.type == "gnb_allowlist" || l.multiPciLock) return null
+        l.pciLock?.takeIf { it.arfcn > 0 && l.type != "arfcn" }?.let { p -> return p.bands.singleOrNull()?.let { "pci ${p.arfcn} ${p.pci} ${p.scsKhz} $it" } }
+        return l.arfcnLock?.filter { it.arfcn > 0 }?.singleOrNull()?.let { "arfcn ${it.arfcn} ${it.scsKhz}" }
     }
 }
 

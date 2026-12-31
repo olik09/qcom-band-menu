@@ -167,7 +167,7 @@ internal fun AggregationCard(
             ArrowPreference(
                 title = stringResource(R.string.finder_title),
                 summary = stringResource(if (measurable) R.string.finder_summary else R.string.finder_wrong_sim),
-                enabled = measurable,
+                enabled = measurable && !opening,
                 // The last results stay, so another one can be tried without testing again.
                 onClick = {
                     if (finderState.sim != sim || finderState.results.isEmpty()) finder.clear()
@@ -177,7 +177,7 @@ internal fun AggregationCard(
             ArrowPreference(
                 title = stringResource(R.string.combo_title),
                 summary = stringResource(if (measurable) R.string.combo_summary else R.string.finder_wrong_sim),
-                enabled = measurable,
+                enabled = measurable && !opening,
                 onClick = {
                     if (combos.state.value.sim != sim) combos.clear()
                     showCombos = true
@@ -216,7 +216,7 @@ internal fun AggregationCard(
         finder = combos,
         onDismiss = { showCombos = false },
         onScan = { combos.scan(sim, modem, bands) },
-        onTest = { list, mb -> combos.test(sim, modem, list, mb) },
+        onTest = { list, mb, more -> combos.test(sim, modem, list, mb, more) },
         onUse = { combo ->
             showCombos = false
             combos.use(sim, modem, combo)
@@ -435,9 +435,10 @@ internal fun RunErrorText(error: SpeedFinder.RunError?, detail: String?) {
             SpeedFinder.RunError.NO_SERVER -> R.string.finder_no_server
             SpeedFinder.RunError.READ_FAILED -> R.string.finder_read_failed
             SpeedFinder.RunError.RESTORE_FAILED -> R.string.finder_restore_failed
+            SpeedFinder.RunError.UNEXPECTED -> R.string.finder_unexpected
         }
     ))
-    if (detail != null && error == SpeedFinder.RunError.NO_SERVER) Secondary(detail)
+    if (detail != null && (error == SpeedFinder.RunError.NO_SERVER || error == SpeedFinder.RunError.UNEXPECTED)) Secondary(detail)
 }
 
 @Composable

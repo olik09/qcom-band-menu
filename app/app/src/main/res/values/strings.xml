@@ -414,6 +414,14 @@
     <string name="plan_apply">Apply</string>
     <string name="plan_clear">Clear</string>
     <string name="plan_undo">Undo</string>
+    <string name="plan_stale">Nothing undone: the settings were changed somewhere else since.</string>
+    <string name="combo_stop_choose">Stop and choose</string>
+    <string name="combo_stopped">The scan was stopped early, so some bands may be missing. You can use these or scan again.</string>
+    <string name="combo_stopped_empty">Stopped before any band was found.</string>
+    <string name="combo_no_5g_yet">Stopped before a 5G band was found</string>
+    <string name="combo_last_results">Last test results</string>
+    <string name="combo_test_rest">Test the remaining %1$s</string>
+    <string name="finder_unexpected">Something went wrong, so it stopped early. Your settings were put back unless the Bands page says otherwise.</string>
     <string-array name="supported_language_tags">
         <item>en</item>
         <item>th</item>

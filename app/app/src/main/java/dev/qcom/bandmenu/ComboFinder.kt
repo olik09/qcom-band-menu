@@ -2,6 +2,7 @@ package dev.qcom.bandmenu
 
 import dev.qcom.bandmenu.network.NetworkSnapshot
 import dev.qcom.bandmenu.network.ServiceMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -44,6 +45,11 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
         val mainIgnored: Boolean = false,
         val liveMbps: Double = 0.0,
         val results: List<ComboResult> = emptyList(),
+        /** The scan was stopped early: there may be more bands than [cells] and the NR ones. */
+        val partial: Boolean = false,
+        /** Combinations a stopped test didn't get to. */
+        val left: List<Combo> = emptyList(),
+        val megabytes: Int = 0,
         val error: SpeedFinder.RunError? = null,
         val detail: String? = null
     ) {
@@ -65,28 +71,44 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
     /** From the scan, reused by the tests that follow it. */
     private var servers: List<String> = emptyList()
 
+    /** Stopped early, it keeps what it found by then; with nothing found, the last scan's list stays. */
     fun scan(sim: Int, modem: ModemTraits, bands: SimBandFilter) = launchRun(sim) {
+        val before = _state.value.takeIf { it.sim == sim && it.cells.isNotEmpty() }
         _state.value = State(sim = sim, stage = Stage.SCANNING)
-        session(sim, modem, freshServers = true) { original, cellular -> doScan(sim, modem, bands, original, cellular) }
-        _state.update { it.copy(stage = if (it.cells.isEmpty()) Stage.IDLE else Stage.READY) }
+        var stopped = true
+        try {
+            session(sim, modem, freshServers = true) { original, cellular -> doScan(sim, modem, bands, original, cellular) }
+            stopped = false
+        } finally {
+            _state.update {
+                if (it.cells.isEmpty() && before != null) before.copy(stage = Stage.READY, error = it.error, detail = it.detail)
+                else it.copy(stage = if (it.cells.isEmpty()) Stage.IDLE else Stage.READY, partial = stopped)
+            }
+        }
     }
 
-    fun test(sim: Int, modem: ModemTraits, combos: List<Combo>, megabytes: Int) = launchRun(sim) {
-        _state.update { it.copy(stage = Stage.TESTING, results = emptyList(), done = 0, total = combos.size, error = null, detail = null, repeating = false, mainIgnored = false) }
+    /** Measures [combos]; with [more], in addition to the results there are. Stopped early, the results so far stay. */
+    fun test(sim: Int, modem: ModemTraits, combos: List<Combo>, megabytes: Int, more: Boolean = false) = launchRun(sim) {
+        _state.update {
+            val kept = if (more) it.results else emptyList()
+            it.copy(stage = Stage.TESTING, results = kept, done = kept.size, total = kept.size + combos.size, error = null, detail = null,
+                repeating = false, mainIgnored = more && it.mainIgnored, left = combos, megabytes = megabytes)
+        }
         try {
             session(sim, modem, freshServers = servers.isEmpty()) { original, cellular ->
                 for (combo in combos) {
                     if (combo.main != null && _state.value.mainIgnored) continue
                     val r = measure(sim, modem, combo, original, megabytes, cellular)
-                    _state.update { it.copy(results = it.results + r, done = it.done + 1) }
+                    _state.update { it.copy(results = it.results + r, done = it.done + 1, left = it.left - combo) }
                     // A lock that did nothing three times only measures the same cell again.
                     val tried = _state.value.results.filter { it.combo.main != null && it.on != null }
                     if (!_state.value.mainIgnored && tried.size >= MAIN_TRIES && tried.none { it.mainHeld }) _state.update { s ->
-                        s.copy(mainIgnored = true, total = s.done + combos.drop(s.done).count { it.main == null })
+                        val left = s.left.filter { it.main == null }
+                        s.copy(mainIgnored = true, left = left, total = s.done + left.size)
                     }
                 }
                 _state.update { it.copy(repeating = true) }
-                for (first in ranked(_state.value.results).filter { it.mbps != null }.take(REPEATS)) {
+                for (first in ranked(_state.value.results).filter { it.mbps != null }.take(REPEATS).filter { it.runs.size < 2 }) {
                     val again = measure(sim, modem, first.combo, original, megabytes, cellular)
                     _state.update { s -> s.copy(results = s.results.map { if (it.combo == first.combo) it.plus(again) else it }) }
                 }
@@ -96,22 +118,25 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
         }
     }
 
-    /** Applies [combo] and leaves it on. Without a main cell, an LTE cell lock is removed: it would contradict the bands. */
+    /** Applies [combo] and leaves it on. Other cell locks are removed: they could contradict the bands, and the tests ran without them. */
     fun use(sim: Int, modem: ModemTraits, combo: Combo) {
         if (job?.isActive == true) return
         _opening.value = true
         job = scope.launch {
             try { modemLock.withLock {
-                // A 5G main cell chosen earlier may be on a band this leaves out.
-                engine.dropMain(sim)
                 val now = engine.read(sim)
-                val error = if (now == null) "SIM $sim" else set(sim, modem, combo, now.state, now.locks.lte.locks)
+                val error = if (now == null) "SIM $sim" else set(sim, modem, combo, now.state, now.locks)
+                // Chosen for good: what an earlier run failed to put back is no longer wanted.
+                if (error == null) engine.forget(sim)
                 val main = combo.main?.takeIf { error == null }?.let { LteCellLockEntry(pci = it.pci, earfcn = it.earfcn) }
                 engine.rememberMain(sim, main)
                 val moved = main?.let { engine.moveTo(sim, it, modem) }
                 engine.read(sim)?.let(engine::publish)
                 _applied.tryEmit(Applied(sim, combo, error, moved = moved))
-            } } finally { _opening.value = false }
+            } } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                AppLog.e(TAG, "apply failed", e)
+                _applied.tryEmit(Applied(sim, combo, e.message ?: e.javaClass.simpleName))
+            } finally { _opening.value = false }
         }
     }
 
@@ -126,6 +151,9 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
                     if (error == null) delay(3000)
                     _applied.tryEmit(Applied(sim, null, error, engine.sample(sim)?.let(::aggregateOf)))
                 }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                AppLog.e(TAG, "opening failed", e)
+                _applied.tryEmit(Applied(sim, null, e.message ?: e.javaClass.simpleName))
             } finally { _opening.value = false }
         }
     }
@@ -137,6 +165,8 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
     }
 
     fun toBands() = _state.update { if (it.running || it.cells.isEmpty()) it else it.copy(stage = Stage.READY, error = null) }
+    /** The last results again, after [toBands]. */
+    fun toResults() = _state.update { if (it.running || it.results.isEmpty()) it else it.copy(stage = Stage.DONE) }
     fun clear() { if (!_state.value.running) _state.value = State() }
 
     private fun launchRun(sim: Int, block: suspend () -> Unit) {
@@ -144,6 +174,11 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
         job = scope.launch {
             try {
                 modemLock.withLock { block() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.e(TAG, "run failed", e)
+                _state.update { it.copy(error = SpeedFinder.RunError.UNEXPECTED, detail = e.message ?: e.javaClass.simpleName) }
             } finally {
                 // Only a cancelled scan is still marked as running here.
                 _state.update { if (it.running) it.copy(stage = Stage.IDLE) else it }
@@ -160,7 +195,7 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
         if (!engine.dataEnabled()) return fail(SpeedFinder.RunError.DATA_OFF)
         val original = engine.read(sim) ?: return fail(SpeedFinder.RunError.READ_FAILED)
         val primary = engine.sample(sim)?.let(::primaryLteBand)
-        val cellular = engine.Cellular().also { it.start() }
+        val cellular = engine.cellular()
         var saved = false
         try {
             if (freshServers) {
@@ -185,7 +220,9 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
     }
 
     /** Bands first and then the lock, so the locked cell is allowed by the time it's locked. */
-    private suspend fun set(sim: Int, modem: ModemTraits, combo: Combo, base: SimState, locks: List<LteCellLockEntry>): String? {
+    private suspend fun set(sim: Int, modem: ModemTraits, combo: Combo, base: SimState, all: CellLockState): String? {
+        val locks = all.lte.locks
+        engine.lockNr(null, all.nr)?.let { return it }
         val want = listOfNotNull(combo.main?.let { LteCellLockEntry(pci = it.pci, earfcn = it.earfcn) })
         // An old lock goes first: it may be on a band this combination leaves out.
         if (locks.isNotEmpty() && locks.toSet() != want.toSet()) engine.lockLte(emptyList(), locks)?.let { return it }
@@ -198,7 +235,7 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
     ): ComboResult {
         _state.update { it.copy(current = combo, liveMbps = 0.0) }
         val now = engine.read(sim) ?: return ComboResult(combo, failure = SpeedFinder.Failure.REJECTED, detail = "SIM $sim")
-        set(sim, modem, combo, original.state, now.locks.lte.locks)?.let {
+        set(sim, modem, combo, original.state, if (NrLockCodec.encode(original.locks.nr) == null) now.locks.copy(nr = NrCellLockState()) else now.locks)?.let {
             AppLog.w(TAG, "${combo.label} main=${combo.main}: $it")
             return ComboResult(combo, failure = SpeedFinder.Failure.REJECTED, detail = it)
         }
@@ -225,12 +262,14 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
      */
     private suspend fun doScan(sim: Int, modem: ModemTraits, bands: SimBandFilter, original: SpeedEngine.Reading, cellular: SpeedEngine.Cellular) {
         if (original.locks.lte.locks.isNotEmpty()) engine.lockLte(emptyList(), original.locks.lte.locks)
+        // Only a lock that can be put back afterwards.
+        if (NrLockCodec.encode(original.locks.nr) != null) engine.lockNr(null, original.locks.nr)
         val base = original.state
         val lteAll = modem.hardware.lte intersect bands.lte
         val cells = mutableListOf<LteCell>()
         val heard = mutableListOf<LteCell>()
-        fun hear(seen: List<NetworkSnapshot>) {
-            heard += seen.flatMap(::allLteCells).filter { it.band in lteAll }
+        fun hear(seen: NetworkSnapshot) {
+            heard += allLteCells(seen).filter { it.band in lteAll }
             _state.update { it.copy(mains = mainCandidates(heard, MAINS_PER_BAND)) }
         }
         fun note(found: List<LteCell>, allowed: Set<Int>) {
@@ -247,9 +286,8 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
         repeat(LTE_PASSES) {
             if (left.isEmpty()) return@repeat
             val before = cells.map { it.band }.toSet()
-            val seen = look(sim, modem, comboState(Combo(left), base, modem.independentNr), cellular) { primaryLteBand(it) in left }
-            hear(seen)
-            seen.forEach { note(lteCells(it), left) }
+            val allowed = left
+            val seen = look(sim, modem, comboState(Combo(left), base, modem.independentNr), cellular, { hear(it); note(lteCells(it), allowed) }) { primaryLteBand(it) in allowed }
             val new = cells.map { it.band }.toSet() - before
             left = if (seen.isEmpty() || new.isEmpty()) emptySet() else left - new
         }
@@ -262,32 +300,37 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
                 for (pass in 1..NR_PASSES) {
                     val allowed = nrAll - _state.value.nrNsa
                     if (allowed.isEmpty()) break
-                    val seen = look(sim, modem, comboState(Combo(lte, allowed), base, modem.independentNr), cellular) { primaryLteBand(it) in lte }
-                    hear(seen)
-                    seen.forEach { note(lteCells(it), lte) }
-                    val found = seen.flatMap { nrBands(it, allowed) }.toSet()
-                    if (found.isEmpty()) break
-                    _state.update { it.copy(nrNsa = it.nrNsa + found) }
+                    val seen = look(sim, modem, comboState(Combo(lte, allowed), base, modem.independentNr), cellular, { s ->
+                        hear(s)
+                        note(lteCells(s), lte)
+                        _state.update { it.copy(nrNsa = it.nrNsa + nrBands(s, allowed)) }
+                    }) { primaryLteBand(it) in lte }
+                    if (seen.all { nrBands(it, allowed).isEmpty() }) break
                 }
             }
         }
         val saAll = modem.hardware.nr intersect bands.nrSa
         if (saAll.isNotEmpty()) {
-            val seen = look(sim, modem, comboState(Combo(emptySet(), saAll, sa = true), base, modem.independentNr), cellular) { it.mode == ServiceMode.NR_SA }
-            _state.update { it.copy(nrSa = seen.flatMap { s -> nrBands(s, saAll) }.toSet()) }
+            look(sim, modem, comboState(Combo(emptySet(), saAll, sa = true), base, modem.independentNr), cellular, { s ->
+                if (s.mode == ServiceMode.NR_SA) _state.update { it.copy(nrSa = it.nrSa + nrBands(s, saAll)) }
+            }) { it.mode == ServiceMode.NR_SA }
         }
         AppLog.i(TAG, "scan: LTE=$cells NSA=${_state.value.nrNsa} SA=${_state.value.nrSa}")
     }
 
-    /** Applies [state] and collects readings under a little traffic, which is what brings secondaries and NR in. */
+    /**
+     * Applies [state] and takes readings under a little traffic, which is what
+     * brings secondaries and NR in. Each goes to [each] at once: a scan can be
+     * stopped at any moment, and what it saw by then counts.
+     */
     private suspend fun look(
-        sim: Int, modem: ModemTraits, state: SimState, cellular: SpeedEngine.Cellular, wanted: (NetworkSnapshot) -> Boolean
+        sim: Int, modem: ModemTraits, state: SimState, cellular: SpeedEngine.Cellular, each: (NetworkSnapshot) -> Unit, wanted: (NetworkSnapshot) -> Boolean
     ): List<NetworkSnapshot> {
         if (engine.apply(sim, state, modem) != null) return emptyList()
         if (!engine.waitForData(sim, cellular, settle = true, preferredMs = 20_000, timeoutMs = 18_000, wanted = wanted)) return emptyList()
         val seen = mutableListOf<NetworkSnapshot>()
-        engine.measure(sim, servers, SCAN_MB, cellular, onSnapshot = { seen += it })
-        repeat(4) { delay(500); engine.sample(sim)?.let { seen += it } }
+        engine.measure(sim, servers, SCAN_MB, cellular, onSnapshot = { seen += it; each(it) })
+        repeat(4) { delay(500); engine.sample(sim)?.let { seen += it; each(it) } }
         return seen
     }
 

@@ -76,7 +76,8 @@ internal fun ComboDialog(
     finder: ComboFinder,
     onDismiss: () -> Unit,
     onScan: () -> Unit,
-    onTest: (List<Combo>, Int) -> Unit,
+    /** The combinations, MB for each, and whether they add to the results there are. */
+    onTest: (List<Combo>, Int, Boolean) -> Unit,
     onUse: (Combo) -> Unit
 ) {
     val state by finder.state.collectAsState()
@@ -98,6 +99,10 @@ internal fun ComboDialog(
                     Secondary(stringResource(R.string.combo_intro))
                     Spacer(Modifier.height(8.dp))
                     Secondary(stringResource(R.string.combo_scan_cost, ComboFinder.SCAN_TOTAL_MB.toString()))
+                    if (state.sim == sim && state.partial && state.error == null) {
+                        Spacer(Modifier.height(8.dp))
+                        Secondary(stringResource(R.string.combo_stopped_empty))
+                    }
                     if (state.sim == sim) RunErrorText(state.error, state.detail)
                 }
                 Buttons(stringResource(R.string.common_cancel), onDismiss, stringResource(R.string.combo_scan), onScan)
@@ -111,10 +116,10 @@ internal fun ComboDialog(
                         Text(stringResource(R.string.combo_found, found.joinToString(", ")), style = MiuixTheme.textStyles.body1)
                     }
                 }
-                StopButton(state.stage != Stage.RESTORING) { finder.stop() }
+                StopButton(state.stage != Stage.RESTORING, choose = state.cells.isNotEmpty()) { finder.stop() }
             }
-            state.stage == Stage.READY -> Ready(state, onDismiss, onScan, onTest, onUse)
-            else -> Results(state, finder, onDismiss, onUse)
+            state.stage == Stage.READY -> Ready(state, finder, onDismiss, onScan, { list, mb -> onTest(list, mb, false) }, onUse)
+            else -> Results(state, finder, onDismiss, { onTest(state.left, state.megabytes, true) }, onUse)
         }
     }
 }
@@ -122,7 +127,7 @@ internal fun ComboDialog(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Ready(
-    state: ComboFinder.State, onDismiss: () -> Unit, onScan: () -> Unit,
+    state: ComboFinder.State, finder: ComboFinder, onDismiss: () -> Unit, onScan: () -> Unit,
     onTest: (List<Combo>, Int) -> Unit, onUse: (Combo) -> Unit
 ) {
     var lte by remember(state.cells) { mutableStateOf(state.cells.map { it.band }.toSet()) }
@@ -134,6 +139,10 @@ private fun Ready(
     val combos = remember(cells, nr, state) { allCombos(cells, nsa, nr intersect state.nrSa, state.mains.filter { it.band in lte }) }
     val runs = combos.size + minOf(ComboFinder.REPEATS, combos.size)
     Page {
+        if (state.partial) {
+            Secondary(stringResource(R.string.combo_stopped))
+            Spacer(Modifier.height(12.dp))
+        }
         Secondary(stringResource(R.string.combo_4g))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
             state.cells.forEach { c ->
@@ -143,7 +152,7 @@ private fun Ready(
                 }
             }
         }
-        Secondary(stringResource(if (state.nrNsa.isEmpty() && state.nrSa.isEmpty()) R.string.combo_no_5g else R.string.combo_5g))
+        Secondary(stringResource(if (state.nrNsa.isNotEmpty() || state.nrSa.isNotEmpty()) R.string.combo_5g else if (state.partial) R.string.combo_no_5g_yet else R.string.combo_no_5g))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
             (state.nrNsa + state.nrSa).sorted().forEach { b -> Chip("n$b", b in nr) { nr = if (b in nr) nr - b else nr + b } }
         }
@@ -181,6 +190,10 @@ private fun Ready(
         modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.textButtonColorsPrimary()
     )
     Spacer(Modifier.height(12.dp))
+    if (state.results.isNotEmpty()) {
+        TextButton(text = stringResource(R.string.combo_last_results), onClick = { finder.toResults() }, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(12.dp))
+    }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(text = stringResource(R.string.combo_rescan), onClick = onScan, modifier = Modifier.weight(1f))
         TextButton(text = stringResource(R.string.finder_close), onClick = onDismiss, modifier = Modifier.weight(1f))
@@ -188,7 +201,7 @@ private fun Ready(
 }
 
 @Composable
-private fun Results(state: ComboFinder.State, finder: ComboFinder, onDismiss: () -> Unit, onUse: (Combo) -> Unit) {
+private fun Results(state: ComboFinder.State, finder: ComboFinder, onDismiss: () -> Unit, onRest: () -> Unit, onUse: (Combo) -> Unit) {
     val rows = remember(state.results) { ranked(state.results) }
     val best = remember(state.results, state.running) { if (state.running) null else bestCombo(state.results) }
     var picked by remember(best) { mutableStateOf(best?.combo) }
@@ -218,10 +231,14 @@ private fun Results(state: ComboFinder.State, finder: ComboFinder, onDismiss: ()
         if (picked?.main != null) Secondary(stringResource(R.string.combo_main_warn))
         RunErrorText(state.error, state.detail)
     }
-    if (state.running) StopButton(state.stage != Stage.RESTORING) { finder.stop() } else {
+    if (state.running) StopButton(state.stage != Stage.RESTORING, choose = state.results.isNotEmpty()) { finder.stop() } else {
         picked?.let { p ->
             TextButton(text = stringResource(R.string.finder_use), onClick = { onUse(p) }, modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.textButtonColorsPrimary())
+            Spacer(Modifier.height(12.dp))
+        }
+        if (state.left.isNotEmpty()) {
+            TextButton(text = stringResource(R.string.combo_test_rest, state.left.size.toString()), onClick = onRest, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(12.dp))
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -284,8 +301,8 @@ private fun Page(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun StopButton(enabled: Boolean, onClick: () -> Unit) =
-    TextButton(text = stringResource(R.string.finder_stop), onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth())
+private fun StopButton(enabled: Boolean, /** There is something to choose from already. */ choose: Boolean, onClick: () -> Unit) =
+    TextButton(text = stringResource(if (choose) R.string.combo_stop_choose else R.string.finder_stop), onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth())
 
 @Composable
 internal fun Chip(text: String, on: Boolean, radio: Boolean = false, onClick: () -> Unit) {

@@ -15,7 +15,8 @@ import java.io.BufferedWriter
 import java.io.File
 import java.io.IOException
 
-class DaemonManager(private val context: Context) {
+/** Open so that the tests can put a simulated modem behind [sendRequest]. */
+open class DaemonManager(private val context: Context) {
 
     companion object {
         private const val TAG = "QcomBand"
@@ -529,7 +530,7 @@ class DaemonManager(private val context: Context) {
     }
 
     @Synchronized
-    fun sendRequest(request: JSONObject): JSONObject {
+    open fun sendRequest(request: JSONObject): JSONObject {
         val id = ++requestId
         request.put("id", id)
         // F3: every request carries the shared token centrally.

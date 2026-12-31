@@ -2,6 +2,7 @@ package dev.qcom.bandmenu
 
 import dev.qcom.bandmenu.network.ServiceMode
 import java.net.URL
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -38,7 +39,7 @@ class SpeedFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
         val detail: String? = null
     )
 
-    enum class RunError { DATA_OFF, NO_SERVER, READ_FAILED, RESTORE_FAILED }
+    enum class RunError { DATA_OFF, NO_SERVER, READ_FAILED, RESTORE_FAILED, UNEXPECTED }
 
     data class State(
         val sim: Int = 1,
@@ -77,6 +78,11 @@ class SpeedFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
             try {
                 // Held for the whole run: nothing else may move the modem between tests.
                 modemLock.withLock { run(r, plan) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.e(TAG, "run failed", e)
+                _state.update { it.copy(error = RunError.UNEXPECTED, detail = e.message ?: e.javaClass.simpleName) }
             } finally {
                 _state.update { it.copy(stage = Stage.DONE, liveMbps = 0.0) }
             }
@@ -111,7 +117,7 @@ class SpeedFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
         val original = reading.state
         _state.update { it.copy(original = original) }
         val primary = engine.sample(r.sim)?.let(::primaryLteBand)
-        val cellular = engine.Cellular().also { it.start() }
+        val cellular = engine.cellular()
         try {
             val servers = engine.chooseServers(r.url, cellular)
             if (servers.urls.isEmpty()) {

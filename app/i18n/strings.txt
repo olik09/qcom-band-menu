@@ -2695,3 +2695,29 @@ en = Clear
 [plan.undo]
 en = Undo
 
+[plan.stale]
+en = Nothing undone: the settings were changed somewhere else since.
+
+# ── Stopping a scan or a test early ──
+
+[combo.stop_choose]
+en = Stop and choose
+
+[combo.stopped]
+en = The scan was stopped early, so some bands may be missing. You can use these or scan again.
+
+[combo.stopped_empty]
+en = Stopped before any band was found.
+
+[combo.no_5g_yet]
+en = Stopped before a 5G band was found
+
+[combo.last_results]
+en = Last test results
+
+[combo.test_rest]
+en = Test the remaining {count}
+
+[finder.unexpected]
+en = Something went wrong, so it stopped early. Your settings were put back unless the Bands page says otherwise.
+

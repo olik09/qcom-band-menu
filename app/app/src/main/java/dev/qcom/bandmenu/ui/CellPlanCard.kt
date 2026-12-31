@@ -76,6 +76,7 @@ internal fun CellPlanCard(
                     Secondary(stringResource(R.string.combo_used, "${it.bands} (${aggregateText(it)})"))
                 }
             }
+            if (state.stale) { Spacer(Modifier.height(8.dp)); Secondary(stringResource(R.string.plan_stale)) }
             state.error?.let { Spacer(Modifier.height(8.dp)); ErrorText(stringResource(R.string.combo_apply_failed, it)) }
             if (state.busy) {
                 Spacer(Modifier.height(12.dp))
