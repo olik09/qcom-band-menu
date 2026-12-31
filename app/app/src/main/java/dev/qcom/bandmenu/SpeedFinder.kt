@@ -39,7 +39,18 @@ class SpeedFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
         val detail: String? = null
     )
 
-    enum class RunError { IN_CALL, DATA_OFF, NO_SERVER, READ_FAILED, RESTORE_FAILED, UNEXPECTED }
+    enum class RunError { IN_CALL, DATA_OFF, NO_SERVER, NO_NETWORK, DATA_BLOCKED, DATA_SIGN_IN, DATA_SILENT, READ_FAILED, RESTORE_FAILED, UNEXPECTED;
+
+        companion object {
+            fun of(s: SpeedEngine.Servers) = when (s.noData) {
+                null -> NO_SERVER
+                SpeedEngine.NoData.NOT_OFFERED -> NO_NETWORK
+                SpeedEngine.NoData.BLOCKED -> DATA_BLOCKED
+                SpeedEngine.NoData.SIGN_IN -> DATA_SIGN_IN
+                SpeedEngine.NoData.SILENT -> DATA_SILENT
+            }
+        }
+    }
 
     data class State(
         val sim: Int = 1,
@@ -123,10 +134,10 @@ class SpeedFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
         val primary = engine.sample(r.sim)?.let(::primaryLteBand)
         val cellular = engine.cellular()
         try {
-            val servers = engine.chooseServers(r.url, cellular)
+            val servers = engine.chooseServers(r.sim, r.url, cellular)
             if (servers.urls.isEmpty()) {
                 // Nothing has been changed yet, so there is nothing to put back.
-                _state.update { it.copy(error = RunError.NO_SERVER, detail = servers.error) }
+                _state.update { it.copy(error = RunError.of(servers), detail = servers.error) }
                 return
             }
             // A preset that is what the user already has would be the same test twice.

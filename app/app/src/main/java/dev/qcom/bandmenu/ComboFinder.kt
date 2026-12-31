@@ -200,8 +200,8 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
         var saved = false
         try {
             if (freshServers) {
-                val found = engine.chooseServers(engine.url, cellular)
-                if (found.urls.isEmpty()) return fail(SpeedFinder.RunError.NO_SERVER, found.error)
+                val found = engine.chooseServers(sim, engine.url, cellular)
+                if (found.urls.isEmpty()) return fail(SpeedFinder.RunError.of(found), found.error)
                 servers = found.urls
             }
             saved = true

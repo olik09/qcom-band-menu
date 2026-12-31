@@ -484,6 +484,10 @@ internal fun RunErrorText(error: SpeedFinder.RunError?, detail: String?) {
             SpeedFinder.RunError.IN_CALL -> R.string.finder_in_call
             SpeedFinder.RunError.DATA_OFF -> R.string.finder_data_off
             SpeedFinder.RunError.NO_SERVER -> R.string.finder_no_server
+            SpeedFinder.RunError.NO_NETWORK -> R.string.finder_no_network
+            SpeedFinder.RunError.DATA_BLOCKED -> R.string.finder_data_blocked
+            SpeedFinder.RunError.DATA_SIGN_IN -> R.string.finder_data_sign_in
+            SpeedFinder.RunError.DATA_SILENT -> R.string.finder_data_silent
             SpeedFinder.RunError.READ_FAILED -> R.string.finder_read_failed
             SpeedFinder.RunError.RESTORE_FAILED -> R.string.finder_restore_failed
             SpeedFinder.RunError.UNEXPECTED -> R.string.finder_unexpected

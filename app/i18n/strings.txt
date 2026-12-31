@@ -2831,3 +2831,17 @@ en = Check for updates
 [info.fork_page]
 en = Fork page on GitHub
 
+# ── Why mobile data doesn't get through ──
+
+[finder.no_network]
+en = Android gives this app no mobile data connection. Check that mobile data is on and set to this SIM. Nothing was changed.
+
+[finder.data_blocked]
+en = Android blocks mobile data for this app. Check Data Saver, the app's own mobile data switch and any VPN. Nothing was changed.
+
+[finder.data_sign_in]
+en = A web page answers instead of the internet. Your data package may have run out. Nothing was changed.
+
+[finder.data_silent]
+en = Connected, but no data is getting through. Turn flight mode on and off, then test again. Nothing was changed.
+

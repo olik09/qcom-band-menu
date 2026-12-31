@@ -104,6 +104,8 @@ class FakeModem(private val time: VirtualTime, context: Context = FakeContext())
     /** arfcn, pci (null = the frequency), scs, band. */
     var nrLock: List<Int?>? = null
     var plmnLocked = false
+    /** Registered, but no data comes back until it registers anew. */
+    var stuck = false
     /** Bands that can be received; the others are out of reach. */
     var inReach = setOf(1, 3, 28)
     /** A reading fails. */
@@ -150,7 +152,7 @@ class FakeModem(private val time: VirtualTime, context: Context = FakeContext())
             "nr_cell_lock_clear" -> nrLock = null
             "nr_cell_lock_pci_set" -> nrLock = listOf(request.getInt("arfcn"), request.getInt("pci"), request.getInt("scs_khz"), request.getInt("band"))
             "nr_cell_lock_arfcn_set" -> nrLock = listOf(request.getInt("arfcn"), null, request.getInt("scs_khz"), null)
-            "reattach" -> pick()
+            "reattach" -> { pick(); stuck = false }
             "reset" -> state = state.copy(gsmBands = hw.gsm, wcdmaBands = hw.wcdma, lteBands = hw.lte, nrNsaBands = hw.nr, nrSaBands = hw.nr)
             "query_nr_cell_lock" -> {}
             "plmn_lock_clear" -> plmnLocked = false
@@ -178,7 +180,7 @@ class FakeModem(private val time: VirtualTime, context: Context = FakeContext())
             })
     }
 
-    val hasData get() = on != null && time.ms - since > 1500 && state.nrMode.let { it != NrMode.SA || RatType.NR !in state.ratMask }
+    val hasData get() = on != null && !stuck && time.ms - since > 1500 && state.nrMode.let { it != NrMode.SA || RatType.NR !in state.ratMask }
 
     fun carriers(): Pair<List<Lte>, List<Nr>> {
         val p = on?.takeIf { hasData } ?: return emptyList<Lte>() to emptyList()
@@ -215,20 +217,25 @@ class FakeEngine(val time: VirtualTime, val modem: FakeModem, context: Context =
     var restarts = 0
     override fun inCall() = calling
     override suspend fun restartRadio(): Boolean { restarts++; delay(4000); modem.restart(); return true }
-    override suspend fun chooseServers(own: String, cellular: Cellular): Servers {
+    /** Choose for real, from downloads and checks that are simulated. */
+    var reallyChoose = false
+    /** The check pages are held back, the servers aren't. */
+    var checksBlocked = false
+    override suspend fun chooseServers(sim: Int, own: String, cellular: Cellular): Servers {
+        if (reallyChoose) return super.chooseServers(sim, own, cellular)
         delay(2000)
         return if (serversUp) Servers(listOf("https://example.com/f"), null) else Servers(emptyList(), "down")
     }
-    override suspend fun online(cellular: Cellular): Boolean { delay(50); return modem.hasData }
+    override suspend fun online(cellular: Cellular): Boolean { delay(50); return modem.hasData && !checksBlocked }
     override suspend fun stream(servers: List<String>, first: Int, cellular: Cellular, bytes: AtomicLong, limit: Long, onError: (String) -> Unit) {
-        if (first != 0) return
+        if (first != 0 || !serversUp) return
         modem.traffic = true
         try {
             while (bytes.get() < limit) { delay(100); if (modem.hasData) bytes.addAndGet((modem.mbps * 12_500).toLong()) }
         } finally { modem.traffic = false }
     }
     override fun cellular(): Cellular = object : Cellular() {
-        override val up get() = modem.hasData
+        override val up get() = modem.on != null
         override fun stop() {}
     }
 }

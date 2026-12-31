@@ -456,6 +456,10 @@
     <string name="info_modified">A modified version of Qualcomm Band Menu with band aggregation tools</string>
     <string name="info_updates">Check for updates</string>
     <string name="info_fork_page">Fork page on GitHub</string>
+    <string name="finder_no_network">Android gives this app no mobile data connection. Check that mobile data is on and set to this SIM. Nothing was changed.</string>
+    <string name="finder_data_blocked">Android blocks mobile data for this app. Check Data Saver, the app\'s own mobile data switch and any VPN. Nothing was changed.</string>
+    <string name="finder_data_sign_in">A web page answers instead of the internet. Your data package may have run out. Nothing was changed.</string>
+    <string name="finder_data_silent">Connected, but no data is getting through. Turn flight mode on and off, then test again. Nothing was changed.</string>
     <string-array name="supported_language_tags">
         <item>en</item>
         <item>th</item>

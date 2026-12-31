@@ -312,6 +312,49 @@ class FindersTest {
         assertUntouched()
     }
 
+    private fun servers(): SpeedEngine.Servers {
+        var r: SpeedEngine.Servers? = null
+        scope.launch { val c = engine.cellular(); r = engine.chooseServers(1, "", c) }
+        time.run()
+        return r!!
+    }
+
+    @Test
+    fun silentDataIsConnectedAgain() {
+        engine.reallyChoose = true
+        modem.stuck = true
+        val s = servers()
+        assertEquals(SpeedEngine.SERVERS.size, s.urls.size)
+        assertNull(s.noData)
+        assertEquals(1, modem.log.count { "reattach" in it })
+        assertUntouched()
+        modem.log.clear()
+        servers()
+        assertEquals("not when it works", 0, modem.log.count { "reattach" in it })
+    }
+
+    @Test
+    fun serversCountEvenIfTheCheckPagesDont() {
+        engine.reallyChoose = true
+        engine.checksBlocked = true
+        val s = servers()
+        assertEquals(SpeedEngine.SERVERS.size, s.urls.size)
+        assertNull(s.noData)
+    }
+
+    @Test
+    fun theReasonForNoDataIsTold() {
+        engine.reallyChoose = true
+        engine.checksBlocked = true; engine.serversUp = false
+        assertEquals(SpeedEngine.NoData.SILENT, servers().noData)
+        assertTrue("a wait has an end", time.ms < 90_000)
+        modem.inReach = emptySet(); modem.pick()
+        assertEquals(SpeedEngine.NoData.NOT_OFFERED, servers().noData)
+        scan()
+        assertEquals(SpeedFinder.RunError.NO_NETWORK, state.error)
+        assertUntouched()
+    }
+
     // ── Several cells ──
 
     private val b3 = PlanCell(Rat.LTE, 1450, 394, 3)

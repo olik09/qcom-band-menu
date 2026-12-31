@@ -55,7 +55,19 @@ open class SpeedEngine(
     /** One SIM's settings and locks as read back. */
     data class Reading(val sim: Int, val state: SimState, val locks: CellLockState)
 
-    class Servers(val urls: List<String>, /** Why there are none. */ val error: String?)
+    /** Why mobile data doesn't get through. */
+    enum class NoData {
+        /** Android offers no mobile connection at all. */
+        NOT_OFFERED,
+        /** It does, but not to this app: Data Saver, the app's own data switch, or a VPN that allows nothing beside it. */
+        BLOCKED,
+        /** Something else answers, as an operator's page does when a package has run out. */
+        SIGN_IN,
+        /** Connected, and nothing comes back. */
+        SILENT
+    }
+
+    class Servers(val urls: List<String>, /** Why there are none. */ val error: String?, val noData: NoData? = null)
 
     class Measured(val mbps: Double?, val aggregate: Aggregate?, val mode: ServiceMode?, val error: String?)
 
@@ -117,12 +129,25 @@ open class SpeedEngine(
      * sees only a connection or two per test: one alone took the first test and
      * then stopped answering. Meant to run before any setting is changed.
      */
-    open suspend fun chooseServers(own: String, cellular: Cellular): Servers {
+    open suspend fun chooseServers(sim: Int, own: String, cellular: Cellular): Servers {
         val t0 = nanos()
-        while (!cellular.up || !online(cellular)) {
-            if (elapsedMs(t0) > 20_000) return Servers(emptyList(), "no mobile data")
+        var nudged = false
+        ownCheck = null
+        var through = false
+        while (true) {
+            if (cellular.up && online(cellular)) { through = true; break }
+            val waited = elapsedMs(t0)
+            if (waited > DATA_MS) break
+            // A connection that is up and silent mostly works again once it's made anew. No setting changes.
+            if (!nudged && waited > NUDGE_MS && cellular.up && !cellular.blocked && !inCall()) {
+                nudged = true
+                AppLog.i(TAG, "mobile data is silent, connecting again")
+                withContext(io) { runCatching { bind(sim); daemon.reattach() } }
+            }
             delay(500)
         }
+        if (!cellular.up) return Servers(emptyList(), null, NoData.NOT_OFFERED)
+        // Even if the check pages don't answer: an ad blocker or the operator may hold back just those.
         var lastError: String? = null
         val working = mutableListOf<Pair<String, Double>>()
         for (url in if (own.isBlank()) SERVERS else listOf(own)) {
@@ -130,22 +155,48 @@ open class SpeedEngine(
             AppLog.i(TAG, "server ${URL(url).host}: ${error ?: "${mbps.toInt()} Mbps"}")
             if (error != null) lastError = "${URL(url).host}: $error" else working += url to mbps
         }
-        return Servers(working.sortedByDescending { it.second }.map { it.first }, lastError)
+        val urls = working.sortedByDescending { it.second }.map { it.first }
+        if (through) return Servers(urls, lastError)
+        // Then a server that does answer tells from now on whether data gets through.
+        ownCheck = urls.firstOrNull()
+        val why = when {
+            urls.isNotEmpty() -> null
+            cellular.blocked -> NoData.BLOCKED
+            signIn -> NoData.SIGN_IN
+            else -> NoData.SILENT
+        }
+        AppLog.w(TAG, "check pages don't answer; servers: ${urls.size}, $why")
+        return Servers(urls, lastError, why)
     }
+
+    /** A test server to ask instead of [CHECKS], where those don't get through. */
+    @Volatile private var ownCheck: String? = null
+    /** Something other than the check page answered last. */
+    @Volatile private var signIn = false
 
     /** Whether mobile data really gets through, whatever the download servers do. */
     open suspend fun online(cellular: Cellular): Boolean = withContext(io) {
-        CHECKS.any { url ->
+        fun ask(network: Network, url: String): Int? {
             var conn: HttpURLConnection? = null
-            try {
-                conn = cellular.network?.openConnection(URL(url)) as? HttpURLConnection ?: return@any false
+            return try {
+                conn = network.openConnection(URL(url)) as HttpURLConnection
                 conn.connectTimeout = 4000
                 conn.readTimeout = 4000
                 conn.useCaches = false
-                conn.responseCode == 204
-            } catch (_: Exception) { false } finally { runCatching { conn?.disconnect() } }
+                conn.instanceFollowRedirects = false
+                conn.responseCode
+            } catch (_: Exception) { null } finally { runCatching { conn?.disconnect() } }
         }
+        val own = ownCheck
+        for (n in cellular.candidates()) {
+            val codes = if (own != null) listOfNotNull(ask(n, own)) else CHECKS.asSequence().map { ask(n, it) }.onEach { signIn = it != null && it != 204 }
+                .takeWhileInclusive { it != 204 }.filterNotNull().toList()
+            if (if (own != null) codes.any { it < 500 } else 204 in codes) { cellular.use(n); return@withContext true }
+        }
+        false
     }
+
+    private fun <T> Sequence<T>.takeWhileInclusive(go: (T) -> Boolean) = sequence { for (x in this@takeWhileInclusive) { yield(x); if (!go(x)) break } }
 
     /** A short download: its speed, or why it failed. */
     private suspend fun probe(url: String, cellular: Cellular): Pair<Double, String?> = coroutineScope {
@@ -590,8 +641,26 @@ open class SpeedEngine(
 
     /** Follows the mobile data network, which goes away and comes back as settings change. */
     open inner class Cellular : ConnectivityManager.NetworkCallback() {
-        @Volatile var network: Network? = null
+        @Volatile private var offered: Network? = null
+        @Volatile private var working: Network? = null
+        /** Android keeps this app off the network it offered. */
+        @Volatile var blocked = false
             private set
+
+        /** The one that last got through, as long as it's there. */
+        val network: Network? get() = candidates().let { c -> working?.takeIf { it in c } ?: c.firstOrNull() }
+        fun use(n: Network) { working = n }
+
+        /**
+         * The mobile network Android offered, and the one the phone itself is
+         * using if that is a mobile one too: with a VPN on, only that may get out.
+         */
+        fun candidates(): List<Network> = listOfNotNull(offered, runCatching {
+            cm.activeNetwork?.takeIf { n ->
+                cm.getNetworkCapabilities(n)?.let { it.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) && !it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) } == true
+            }
+        }.getOrNull()).distinct()
+
         open val up: Boolean get() = network != null
 
         open fun start() = cm.requestNetwork(
@@ -602,8 +671,12 @@ open class SpeedEngine(
 
         open fun stop() { runCatching { cm.unregisterNetworkCallback(this) } }
 
-        override fun onAvailable(n: Network) { network = n }
-        override fun onLost(n: Network) { if (network == n) network = null }
+        override fun onAvailable(n: Network) { offered = n }
+        override fun onLost(n: Network) { if (offered == n) offered = null }
+        override fun onBlockedStatusChanged(n: Network, b: Boolean) {
+            if (b != blocked) AppLog.i(TAG, "mobile data ${if (b) "blocked" else "allowed"} for the app")
+            blocked = b
+        }
     }
 
     companion object {
@@ -621,6 +694,9 @@ open class SpeedEngine(
         )
         /** Tiny pages that answer 204 and nothing else (what phones use to test a connection). */
         private val CHECKS = listOf("http://connectivitycheck.gstatic.com/generate_204", "http://cp.cloudflare.com/generate_204")
+        /** How long to wait for mobile data, and when to connect again meanwhile. */
+        private const val DATA_MS = 40_000L
+        private const val NUDGE_MS = 12_000L
         private const val FIRST_BYTE_MS = 15_000L
         private const val MIN_BYTES = 1_000_000L
         private const val PROBE_BYTES = 10_000_000L
