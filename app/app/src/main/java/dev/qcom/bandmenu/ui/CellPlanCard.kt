@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import dev.qcom.bandmenu.CellPlan
 import dev.qcom.bandmenu.CellPlanner
 import dev.qcom.bandmenu.CellPlanner.Stage
+import dev.qcom.bandmenu.LteCell
 import dev.qcom.bandmenu.PlanCell
 import dev.qcom.bandmenu.PlanStatus
 import dev.qcom.bandmenu.R
@@ -58,8 +59,9 @@ internal fun CellPlanCard(
                     val good = status == PlanStatus.ACTIVE || status == PlanStatus.READY
                     Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
                         Text("${plan.role(c)}  ${c.label}", style = MiuixTheme.textStyles.body2, modifier = Modifier.weight(1f))
+                        val elsewhere = state.miss?.takeIf { it.want == c && !good }
                         Text(
-                            stringResource(when (status) {
+                            if (elsewhere != null) stringResource(R.string.plan_stayed, name(elsewhere.on)) else stringResource(when (status) {
                                 PlanStatus.ACTIVE -> R.string.plan_active
                                 PlanStatus.READY -> R.string.plan_ready
                                 PlanStatus.OTHER_ROLE -> R.string.plan_other_role
@@ -71,11 +73,18 @@ internal fun CellPlanCard(
                         )
                     }
                 }
+                state.miss?.let { m ->
+                    Spacer(Modifier.height(8.dp))
+                    val louder = m.strongerBy?.takeIf { it >= CLEARLY_STRONGER }
+                    ErrorText(stringResource(if (m.back) R.string.plan_moved_back else R.string.plan_not_followed, name(m.on), m.want.label) +
+                        (louder?.let { " " + stringResource(R.string.plan_louder, name(m.on), it.toString()) } ?: ""))
+                }
                 state.now?.let {
                     Spacer(Modifier.height(6.dp))
                     Secondary(stringResource(R.string.combo_used, "${it.bands} (${aggregateText(it)})"))
                 }
             }
+            if (state.inCall) { Spacer(Modifier.height(8.dp)); ErrorText(stringResource(R.string.finder_in_call)) }
             if (state.stale) { Spacer(Modifier.height(8.dp)); Secondary(stringResource(R.string.plan_stale)) }
             state.error?.let { Spacer(Modifier.height(8.dp)); ErrorText(stringResource(R.string.combo_apply_failed, it)) }
             if (state.busy) {
@@ -100,6 +109,11 @@ internal fun CellPlanCard(
         }
     }
 }
+
+private fun name(c: LteCell) = "B${c.band} \u00B7 ${c.pci}"
+
+/** From about this many dB on the same channel, the weaker cell is hard to use. */
+private const val CLEARLY_STRONGER = 3
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

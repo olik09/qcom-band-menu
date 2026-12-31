@@ -481,6 +481,7 @@ internal fun RunErrorText(error: SpeedFinder.RunError?, detail: String?) {
     if (error == null) return
     ErrorText(stringResource(
         when (error) {
+            SpeedFinder.RunError.IN_CALL -> R.string.finder_in_call
             SpeedFinder.RunError.DATA_OFF -> R.string.finder_data_off
             SpeedFinder.RunError.NO_SERVER -> R.string.finder_no_server
             SpeedFinder.RunError.READ_FAILED -> R.string.finder_read_failed

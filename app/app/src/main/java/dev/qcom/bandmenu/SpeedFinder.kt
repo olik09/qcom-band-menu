@@ -39,7 +39,7 @@ class SpeedFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
         val detail: String? = null
     )
 
-    enum class RunError { DATA_OFF, NO_SERVER, READ_FAILED, RESTORE_FAILED, UNEXPECTED }
+    enum class RunError { IN_CALL, DATA_OFF, NO_SERVER, READ_FAILED, RESTORE_FAILED, UNEXPECTED }
 
     data class State(
         val sim: Int = 1,
@@ -105,6 +105,10 @@ class SpeedFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
     }
 
     private suspend fun run(r: Request, plan: List<AggregationPreset?>) {
+        if (engine.inCall()) {
+            _state.update { it.copy(error = RunError.IN_CALL) }
+            return
+        }
         if (!engine.dataEnabled()) {
             _state.update { it.copy(error = RunError.DATA_OFF) }
             return

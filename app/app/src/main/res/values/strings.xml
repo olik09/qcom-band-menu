@@ -401,7 +401,7 @@
     <string name="plan_no_4g">none chosen, 4G bands stay as they are</string>
     <string name="plan_no_5g">none chosen, 5G will be off</string>
     <string name="plan_limits">Primaries are locked. Secondaries are allowed, but the network decides which it adds and in what order.</string>
-    <string name="plan_applying">Applying and moving to the primary cell…</string>
+    <string name="plan_applying">Applying and moving to the primary cell. If needed, flight mode turns on for a few seconds…</string>
     <string name="plan_checking">Checking with a short download…</string>
     <string name="plan_all">All chosen cells are working together</string>
     <string name="plan_not_all">Not all of them came together</string>
@@ -437,6 +437,12 @@
     <string name="guard_time_label">Minutes</string>
     <string name="guard_time_bad">Enter a whole number from %1$s to %2$s</string>
     <string name="guard_time_save">Save</string>
+    <string name="plan_stayed">On %1$s instead</string>
+    <string name="plan_not_followed">The phone stayed on %1$s, although %2$s is locked.</string>
+    <string name="plan_moved_back">The phone was on %1$s, but then moved to %2$s.</string>
+    <string name="plan_louder">%1$s is %2$s dB stronger on the same channel and drowns it out here. Making %1$s the primary will probably work better.</string>
+    <string name="lock_in_call">Locked, but the phone stays on its cell during a call. Lock it again afterwards.</string>
+    <string name="finder_in_call">Finish your phone call first: this would cut it off.</string>
     <string-array name="supported_language_tags">
         <item>en</item>
         <item>th</item>

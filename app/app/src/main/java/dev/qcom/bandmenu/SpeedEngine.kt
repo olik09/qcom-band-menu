@@ -1,11 +1,13 @@
 package dev.qcom.bandmenu
 
 import android.content.Context
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.telephony.TelephonyManager
+import com.topjohnwu.superuser.Shell
 import dev.qcom.bandmenu.network.NetworkSnapshot
 import dev.qcom.bandmenu.network.ServiceMode
 import java.io.IOException
@@ -80,6 +82,29 @@ open class SpeedEngine(
 
     /** The mobile data switch; true when it can't be read. */
     fun dataEnabled(): Boolean = runCatching { telephony.isDataEnabled }.getOrDefault(true)
+
+    private val audio = context.getSystemService(AudioManager::class.java)
+
+    /** A phone call is on, which most changes here would cut off. */
+    open fun inCall(): Boolean = runCatching { audio.mode == AudioManager.MODE_IN_CALL }.getOrDefault(false)
+
+    /**
+     * Flight mode on and off: the modem starts over and reads its locks before
+     * it picks a cell. One command, so that the radio comes back even if the
+     * app is closed in between. False if flight mode is on anyway, or stays on.
+     */
+    protected open suspend fun restartRadio(): Boolean = withContext(io) {
+        fun flight() = Shell.cmd("cmd connectivity airplane-mode").exec().out.joinToString("").trim()
+        if (flight() != "disabled") return@withContext false
+        AppLog.i(TAG, "restarting the radio")
+        Shell.cmd("cmd connectivity airplane-mode enable; sleep 4; cmd connectivity airplane-mode disable").exec()
+        repeat(3) {
+            if (flight() == "disabled") return@withContext true
+            Shell.cmd("sleep 1; cmd connectivity airplane-mode disable").exec()
+        }
+        AppLog.e(TAG, "flight mode is still on")
+        false
+    }
 
     suspend fun sample(sim: Int): NetworkSnapshot? = sampler(sim)
 
@@ -399,8 +424,8 @@ open class SpeedEngine(
         if (before != null && on != null && on != before) lookAround(sim, m)
     }
 
-    /** What [moveTo] came to: whether the phone is on the cell, and the one it is on. */
-    class Moved(val held: Boolean, val on: LteCell?)
+    /** What [moveTo] came to: whether the phone is on the cell, and the one it is on. [call] = not tried, because of a call. */
+    class Moved(val held: Boolean, val on: LteCell?, val call: Boolean = false)
 
     /**
      * Gets the phone onto the LTE cell it has just been locked to. The lock is
@@ -408,9 +433,12 @@ open class SpeedEngine(
      * connected phone stays where it is (seen: locked to PCI 394, serving on
      * PCI 256). It is given a moment, then a new attach, then its current band
      * is taken away briefly, which leaves it nothing but to choose again.
+     * Some modems still go back to the old cell after all that, and only read
+     * the lock when they start: [restart] allows that ([restartRadio]), for a
+     * lock the user set, not for each of a test's.
      * Never on the word of the reply alone: the modem may not follow the lock.
      */
-    suspend fun moveTo(sim: Int, want: LteCellLockEntry, m: ModemTraits): Moved {
+    suspend fun moveTo(sim: Int, want: LteCellLockEntry, m: ModemTraits, restart: Boolean = false): Moved {
         var on: LteCell? = null
         suspend fun there(ms: Long): Boolean {
             val t0 = nanos()
@@ -427,8 +455,13 @@ open class SpeedEngine(
             return false
         }
         if (there(3_000)) return Moved(true, on)
-        withContext(io) { runCatching { bind(sim); daemon.reattach() } }
-        if (there(7_000)) return Moved(true, on)
+        if (inCall()) return Moved(false, on, call = true)
+        if (restart) {
+            if (restartRadio() && there(25_000)) return Moved(true, on)
+        } else {
+            withContext(io) { runCatching { bind(sim); daemon.reattach() } }
+            if (there(7_000)) return Moved(true, on)
+        }
 
         val reading = read(sim)
         val now = reading?.state

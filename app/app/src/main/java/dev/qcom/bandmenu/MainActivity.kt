@@ -497,7 +497,7 @@ class MainActivity : ComponentActivity() {
                         snackbarMessage = a.error?.let { getString(R.string.combo_apply_failed, it) }
                             ?: a.moved?.let { m ->
                                 val on = m.on?.let { "B${it.band} \u00B7 ${it.pci}" } ?: "\u2013"
-                                getString(if (m.held) R.string.combo_main_held else R.string.combo_main_not_held, on)
+                                if (m.call) getString(R.string.lock_in_call) else getString(if (m.held) R.string.combo_main_held else R.string.combo_main_not_held, on)
                             }
                             ?: a.combo?.let { getString(R.string.combo_applied, it.label) }
                             ?: a.now?.let { getString(R.string.agg_opened_now, it.bands) }
@@ -884,11 +884,11 @@ class MainActivity : ComponentActivity() {
                                 val cell = newCellLock?.lte?.locks?.singleOrNull()
                                 if (success && fieldIndex == 4 && cell != null) {
                                     val traits = ModemTraits(modemState?.hardware ?: HardwareBands(), nrIndependentSupported == true, nrModeSettable)
-                                    val moved = daemonHolder.speedEngine.moveTo(sim, cell, traits)
+                                    val moved = daemonHolder.speedEngine.moveTo(sim, cell, traits, restart = true)
                                     if (!moved.held) {
                                         snackbarIsError = false
                                         snackbarIsWarning = true
-                                        snackbarMessage = getString(R.string.combo_main_not_held,
+                                        snackbarMessage = if (moved.call) getString(R.string.lock_in_call) else getString(R.string.combo_main_not_held,
                                             moved.on?.let { "B${it.band} \u00B7 ${it.pci}" } ?: "\u2013")
                                     }
                                 }

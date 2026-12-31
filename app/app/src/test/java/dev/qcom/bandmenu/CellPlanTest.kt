@@ -96,4 +96,20 @@ class CellPlanTest {
         assertFalse(r.together)
         assertEquals(PlanStatus.MISSING, checkPlan(p, emptyList()).status[b3])
     }
+
+    @Test
+    fun whyThePrimaryWasMissed() {
+        fun on(pci: Int, p: Double) = Carrier("P", "B28", "9260", 10.0, "Active", pci, p)
+        fun near(pci: Int, p: Double) = dev.qcom.bandmenu.network.Neighbor(Rat.LTE, "EARFCN", 9260, "PCI", "$pci",
+            listOf(dev.qcom.bandmenu.network.Metric("RSRP", dev.qcom.bandmenu.network.MetricKind.RSRP, Rat.LTE, p, "dBm")), Band(Rat.LTE, 28, "B28"))
+        fun lte(c: Carrier, vararg n: dev.qcom.bandmenu.network.Neighbor) = NetworkSnapshot(1, 0, 0, ServiceMode.LTE, "", null, null, emptyList(), emptyList(),
+            listOf(CarrierGroup("CA", "", listOf(c), table = true)), null, n.toList(), emptyList(), emptyList(), emptyList())
+        val p = CellPlan(listOf(b28))
+        val stayed = lte(on(256, -100.5), near(394, -106.9))
+        assertEquals(PrimaryMiss(b28, LteCell(28, 9260, 256, -100.5), back = false, strongerBy = 6), primaryMiss(p, listOf(stayed, stayed)))
+        assertTrue(primaryMiss(p, listOf(lte(on(394, -105.0)), stayed))!!.back)
+        assertNull("there in the end", primaryMiss(p, listOf(stayed, lte(on(394, -105.0)))))
+        assertNull("no 4G chosen", primaryMiss(CellPlan(nr = listOf(n78)), listOf(stayed)))
+        assertNull(primaryMiss(p, emptyList()))
+    }
 }

@@ -10,6 +10,7 @@ import dev.qcom.bandmenu.network.nrBandForArfcn
 import dev.qcom.bandmenu.network.nrBandsForArfcn
 import dev.qcom.bandmenu.network.nrLockScs
 import dev.qcom.bandmenu.network.servingLockTargets
+import kotlin.math.roundToInt
 
 /*
  * Several cells chosen together on the Cell-Lock page, each with a role. What
@@ -111,4 +112,29 @@ fun checkPlan(plan: CellPlan, readings: List<NetworkSnapshot>): PlanCheck {
         status = plan.cells.associateWith { c -> rounds.minOfOrNull { it.getValue(c) } ?: PlanStatus.MISSING },
         together = rounds.any { r -> r.isNotEmpty() && r.values.all { it == PlanStatus.ACTIVE || it == PlanStatus.READY } }
     )
+}
+
+/** The phone isn't on the 4G cell that was locked. */
+data class PrimaryMiss(
+    val want: PlanCell,
+    val on: LteCell,
+    /** It was there at first, and then was moved away. */
+    val back: Boolean,
+    /** How much stronger [on] is than [want], in dB, when they share a channel and so disturb each other. */
+    val strongerBy: Int?
+)
+
+/** Where the phone is at the end of [readings], if that isn't the 4G primary of [plan]. */
+fun primaryMiss(plan: CellPlan, readings: List<NetworkSnapshot>): PrimaryMiss? {
+    val want = plan.lte.firstOrNull()?.takeIf { it.pci != null } ?: return null
+    fun wanted(c: LteCell) = c.earfcn.toLong() == want.channel && c.pci == want.pci
+    val on = readings.mapNotNull(::primaryLteCell)
+    val last = on.lastOrNull()?.takeIf { !wanted(it) } ?: return null
+    val gaps = if (last.earfcn.toLong() != want.channel) emptyList() else readings.mapNotNull { s ->
+        val cells = allLteCells(s)
+        val mine = cells.firstOrNull(::wanted)?.rsrp
+        val other = cells.firstOrNull { it.earfcn == last.earfcn && it.pci == last.pci }?.rsrp
+        if (mine == null || other == null) null else other - mine
+    }
+    return PrimaryMiss(want, last, back = on.any(::wanted), strongerBy = gaps.takeIf { it.isNotEmpty() }?.average()?.roundToInt())
 }

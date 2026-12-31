@@ -24,6 +24,10 @@ class CellPlanner(private val engine: SpeedEngine, private val modemLock: Mutex,
         /** For the plan as last applied; null once it is edited. */
         val check: PlanCheck? = null,
         val now: Aggregate? = null,
+        /** The phone isn't on the 4G primary. */
+        val miss: PrimaryMiss? = null,
+        /** Nothing was applied, because of a phone call. */
+        val inCall: Boolean = false,
         val noData: Boolean = false,
         val error: String? = null,
         /** Undo was refused: the settings were changed elsewhere since. */
@@ -44,12 +48,13 @@ class CellPlanner(private val engine: SpeedEngine, private val modemLock: Mutex,
     fun edit(sim: Int, change: (CellPlan) -> CellPlan) = _state.update {
         if (it.busy) return@update it
         val mine = if (it.sim == sim) it else State(sim = sim)
-        mine.copy(plan = change(mine.plan), check = null, now = null, noData = false, error = null, stale = false)
+        mine.copy(plan = change(mine.plan), check = null, now = null, noData = false, error = null, stale = false, miss = null, inCall = false)
     }
 
     /** [measurable]: mobile data runs on this SIM, so a short download can bring the secondaries in. */
     fun apply(sim: Int, m: ModemTraits, measurable: Boolean) = run(sim, Stage.APPLYING) {
         val plan = _state.value.plan
+        if (engine.inCall()) return@run _state.update { it.copy(inCall = true) }
         val original = engine.read(sim) ?: return@run fail("SIM $sim")
         // The first of several tries is what Undo goes back to, unless something else was applied since.
         if (before?.sim != sim || !unchanged(original)) { before = original; mainsBefore = engine.mains(sim) }
@@ -58,7 +63,7 @@ class CellPlanner(private val engine: SpeedEngine, private val modemLock: Mutex,
         // Before the locks are set: closed halfway, the app still knows them as its own.
         engine.rememberMains(sim, SpeedEngine.Mains(if (plan.lte.isEmpty()) engine.mains(sim).lte else main, plan.nr.firstOrNull()?.channel))
         val error = set(sim, m, plan, original)
-        if (error == null && main != null) engine.moveTo(sim, main, m)
+        if (error == null && main != null) engine.moveTo(sim, main, m, restart = true)
         after = engine.read(sim)?.also(engine::publish)
         if (error != null) return@run fail(error)
         // Chosen for good: what an earlier run failed to put back is no longer wanted.
@@ -72,7 +77,7 @@ class CellPlanner(private val engine: SpeedEngine, private val modemLock: Mutex,
             if (up && measurable) engine.measure(sim, listOf(engine.url).filter { it.isNotBlank() }.ifEmpty { SpeedEngine.SERVERS }, CHECK_MB, cellular, onSnapshot = { seen += it })
             repeat(6) { engine.sample(sim)?.let { seen += it }; delay(500) }
             _state.update { s ->
-                s.copy(noData = !up, check = checkPlan(plan, seen), now = seen.mapNotNull(::aggregateOf).maxByOrNull { it.carriers * 1000 + it.mhz })
+                s.copy(noData = !up, check = checkPlan(plan, seen), miss = primaryMiss(plan, seen), now = seen.mapNotNull(::aggregateOf).maxByOrNull { it.carriers * 1000 + it.mhz })
             }
             AppLog.i(TAG, "SIM $sim: ${plan.cells.map { "${plan.role(it)} ${it.label}@${it.channel}" }} -> ${_state.value.check}")
         } finally {
@@ -123,7 +128,7 @@ class CellPlanner(private val engine: SpeedEngine, private val modemLock: Mutex,
 
     private fun run(sim: Int, stage: Stage, block: suspend () -> Unit) {
         if (job?.isActive == true || _state.value.sim != sim) return
-        _state.update { it.copy(stage = stage, check = null, now = null, noData = false, error = null, stale = false) }
+        _state.update { it.copy(stage = stage, check = null, now = null, noData = false, error = null, stale = false, miss = null, inCall = false) }
         job = scope.launch {
             try { modemLock.withLock { block() } } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 AppLog.e(TAG, "failed", e)

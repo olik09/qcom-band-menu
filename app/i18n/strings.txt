@@ -2657,7 +2657,7 @@ en = none chosen, 5G will be off
 en = Primaries are locked. Secondaries are allowed, but the network decides which it adds and in what order.
 
 [plan.applying]
-en = Applying and moving to the primary cell…
+en = Applying and moving to the primary cell. If needed, flight mode turns on for a few seconds…
 
 [plan.checking]
 en = Checking with a short download…
@@ -2767,4 +2767,24 @@ en = Enter a whole number from {min} to {max}
 
 [guard.time_save]
 en = Save
+
+# ── When the phone isn't on the locked cell ──
+
+[plan.stayed]
+en = On {cell} instead
+
+[plan.not_followed]
+en = The phone stayed on {cell}, although {locked} is locked.
+
+[plan.moved_back]
+en = The phone was on {locked}, but then moved to {cell}.
+
+[plan.louder]
+en = {cell} is {db} dB stronger on the same channel and drowns it out here. Making {cell} the primary will probably work better.
+
+[lock.in_call]
+en = Locked, but the phone stays on its cell during a call. Lock it again afterwards.
+
+[finder.in_call]
+en = Finish your phone call first: this would cut it off.
 

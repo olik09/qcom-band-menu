@@ -121,6 +121,12 @@ secondary (S1, S2…). Tap a chip to make that cell the primary. **Apply** sets 
 runs a download of up to 20 MB, and shows which cells the network really used.
 **Undo** goes back to the settings from before.
 
+Some modems read a 4G cell lock only when the radio starts, so if the phone doesn't
+move to the locked cell, the app turns flight mode on for a few seconds. The network
+can still move the phone away. The app then says which cell it is on, and whether that
+cell is stronger on the same channel: two cells on one channel disturb each other, so
+locking to the weaker one is often slow or doesn't hold.
+
 <img height="600" alt="Several cells chosen" src="screenshots/several-cells.png" />
 <img height="600" alt="What the network used" src="screenshots/several-cells-checked.png" />
 

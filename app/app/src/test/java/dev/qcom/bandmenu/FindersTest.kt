@@ -412,6 +412,54 @@ class FindersTest {
         assertFalse(p.state.value.check!!.together)
     }
 
+    /** As on a OnePlus 15: locked to one cell, it kept going back to the stronger one of the same channel. */
+    @Test
+    fun aLockReadOnlyAtStartIsReachedByRestartingTheRadio() {
+        modem.readsLockAtStart = true
+        val p = CellPlanner(engine, lock, scope)
+        p.edit(1) { it.toggle(b3).toggle(b28) }
+        p.apply(1, traits, measurable = true); time.run()
+        assertEquals(1, engine.restarts)
+        assertEquals(394, modem.on!!.pci)
+        assertNull(p.state.value.miss)
+        assertTrue(p.state.value.check!!.together)
+
+        val before = engine.restarts
+        scan()
+        combos.test(1, traits, allCombos(state.cells, state.nrNsa, state.nrSa, state.mains).take(6), 30); time.run()
+        assertEquals("not for each test", before, engine.restarts)
+    }
+
+    @Test
+    fun aPhoneThatStaysElsewhereIsNamed() {
+        modem.followsLteLock = false
+        val p = CellPlanner(engine, lock, scope)
+        p.edit(1) { it.toggle(b3).toggle(b28) }
+        p.apply(1, traits, measurable = true); time.run()
+        val miss = p.state.value.miss!!
+        assertEquals(b3, miss.want)
+        assertEquals(modem.on!!.pci, miss.on.pci)
+        assertFalse(miss.back)
+        assertNull("another channel doesn't disturb it", miss.strongerBy)
+    }
+
+    @Test
+    fun nothingIsChangedDuringACall() {
+        engine.calling = true
+        val p = CellPlanner(engine, lock, scope)
+        p.edit(1) { it.toggle(b3) }
+        p.apply(1, traits, measurable = true); time.run()
+        assertTrue(p.state.value.inCall)
+        assertFalse(p.state.value.canUndo)
+        scan()
+        assertEquals(SpeedFinder.RunError.IN_CALL, state.error)
+        assertTrue(modem.log.none { "_set" in it && "sim_set" !in it })
+        assertEquals(0, engine.restarts)
+        engine.calling = false
+        p.edit(1) { it }
+        assertFalse(p.state.value.inCall)
+    }
+
     @org.junit.After
     fun end() = scope.cancel()
 }

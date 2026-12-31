@@ -130,7 +130,7 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
                 if (error == null) engine.forget(sim)
                 val main = combo.main?.takeIf { error == null }?.let { LteCellLockEntry(pci = it.pci, earfcn = it.earfcn) }
                 engine.rememberMain(sim, main)
-                val moved = main?.let { engine.moveTo(sim, it, modem) }
+                val moved = main?.let { engine.moveTo(sim, it, modem, restart = true) }
                 engine.read(sim)?.let(engine::publish)
                 _applied.tryEmit(Applied(sim, combo, error, moved = moved))
             } } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -192,6 +192,7 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
         block: suspend (SpeedEngine.Reading, SpeedEngine.Cellular) -> Unit
     ) {
         fun fail(e: SpeedFinder.RunError, detail: String? = null) = _state.update { it.copy(error = e, detail = detail) }
+        if (engine.inCall()) return fail(SpeedFinder.RunError.IN_CALL)
         if (!engine.dataEnabled()) return fail(SpeedFinder.RunError.DATA_OFF)
         val original = engine.read(sim) ?: return fail(SpeedFinder.RunError.READ_FAILED)
         val primary = engine.sample(sim)?.let(::primaryLteBand)

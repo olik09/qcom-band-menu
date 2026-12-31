@@ -1405,6 +1405,8 @@ private fun CellLockTable(
     val neighbours = snapshot.lockTargets.filter { it.role == LockRole.NEIGHBOUR }
         .distinctBy { Triple(it.rat, it.channel, if (it.beam != null) it.id else it.key) }
         .filter { n -> n.beam == null || serving.none { it.rat == n.rat && it.channel == n.channel && it.id == n.id } }
+        // An LTE secondary is measured as a neighbour as well.
+        .filter { n -> n.rat != Rat.LTE || serving.none { it.rat == n.rat && it.channel == n.channel && it.id == n.id } }
         .map { if (it.beam != null) it.copy(beam = null) else it }
     val rows = serving + neighbours
     if (rows.isEmpty()) {

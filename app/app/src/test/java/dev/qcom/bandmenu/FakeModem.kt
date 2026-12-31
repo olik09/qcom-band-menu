@@ -111,12 +111,17 @@ class FakeModem(private val time: VirtualTime, context: Context = FakeContext())
     private var since = -100_000L
     /** Behaviours to test against. */
     var followsLteLock = true
+    /** It reads the lock only when the radio starts. */
+    var readsLockAtStart = false
+    private var lockAtStart = emptyList<LteCellLockEntry>()
+    fun restart() { lockAtStart = lteLock; on = null; pick() }
+    private val activeLock get() = if (readsLockAtStart) lockAtStart else lteLock
     var fail: (String) -> String? = { null }
     var traffic = false
     val log = mutableListOf<String>()
 
     private fun candidates() = lteCells.filter { it.band in state.lteBands && it.band in inReach }
-        .let { c -> if (!followsLteLock || lteLock.isEmpty()) c else c.filter { l -> lteLock.any { it.earfcn == l.earfcn && it.pci == l.pci } } }
+        .let { c -> if (!followsLteLock || activeLock.isEmpty()) c else c.filter { l -> activeLock.any { it.earfcn == l.earfcn && it.pci == l.pci } } }
     fun pick() {
         val new = if (RatType.LTE in state.ratMask) candidates().maxByOrNull { it.rsrp } else null
         if (new !== on) { on = new; since = time.ms }
@@ -200,6 +205,10 @@ class FakeModem(private val time: VirtualTime, context: Context = FakeContext())
 class FakeEngine(val time: VirtualTime, val modem: FakeModem, context: Context = FakeContext()) :
     SpeedEngine(context, modem, { modem.snapshot() }, time, { time.ms * 1_000_000 }) {
     var serversUp = true
+    var calling = false
+    var restarts = 0
+    override fun inCall() = calling
+    override suspend fun restartRadio(): Boolean { restarts++; delay(4000); modem.restart(); return true }
     override suspend fun chooseServers(own: String, cellular: Cellular): Servers {
         delay(2000)
         return if (serversUp) Servers(listOf("https://example.com/f"), null) else Servers(emptyList(), "down")
