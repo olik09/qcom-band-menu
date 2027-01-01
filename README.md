@@ -131,6 +131,8 @@ PCI, multi-PCI, gNB allowlist, LTE PCI, multi-cell and PLMN).
 cells: the first 4G and the first 5G cell tapped become the primary (P), the others
 secondary (S1, S2…). Tap a chip to make that cell the primary. **Apply** sets it,
 runs a download of up to 20 MB, and shows which cells the network really used.
+Each cell is ticked off as soon as it is seen, and the check ends once all are in use.
+**Stop checking, keep the cells** ends it sooner.
 **Undo** goes back to the settings from before.
 
 Some modems read a 4G cell lock only when the radio starts, so if the phone doesn't

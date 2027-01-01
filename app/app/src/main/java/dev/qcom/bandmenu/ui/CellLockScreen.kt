@@ -364,6 +364,7 @@ fun CellLockScreen(
                                                 measurable = activeDataSlot == null || activeDataSlot == slot)
                                         },
                                         onPlanUndo = { planner.undo(slot + 1, ModemTraits(modemState.hardware, nrIndependentSupported, nrModeSettable)) },
+                                        onPlanSkipCheck = planner::skipCheck,
                                         onLock = lock@{ request ->
                                             hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
                                             val (index, input) = request.args()
@@ -1365,6 +1366,7 @@ private fun CellLockTable(
     onPlan: ((CellPlan) -> CellPlan) -> Unit,
     onPlanApply: () -> Unit,
     onPlanUndo: () -> Unit,
+    onPlanSkipCheck: () -> Unit,
     onLock: (LockRequest) -> Unit,
     onUnlock: (Rat) -> Unit
 ) {
@@ -1397,7 +1399,8 @@ private fun CellLockTable(
         onPrimary = { c -> onPlan { it.primary(c) } },
         onClear = { onPlan { CellPlan() } },
         onApply = onPlanApply,
-        onUndo = onPlanUndo
+        onUndo = onPlanUndo,
+        onSkipCheck = onPlanSkipCheck
     )
     if (snapshot == null) {
         // No round yet for this SIM (first open, held before one came, or a

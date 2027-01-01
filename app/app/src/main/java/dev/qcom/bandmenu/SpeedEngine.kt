@@ -245,9 +245,10 @@ open class SpeedEngine(
         return false
     }
 
-    /** Downloads up to [megabytes] and notes the carriers in use under load. */
+    /** Downloads up to [megabytes] and notes the carriers in use under load. Ends early when [enough]. */
     suspend fun measure(
         sim: Int, servers: List<String>, megabytes: Int, cellular: Cellular,
+        maxMs: Long = MEASURE_MS, enough: () -> Boolean = { false },
         onSnapshot: (NetworkSnapshot) -> Unit = {}, onRate: (Double) -> Unit = {}
     ): Measured = coroutineScope {
         val limit = megabytes * 1_000_000L
@@ -270,8 +271,8 @@ open class SpeedEngine(
         val samples = mutableListOf(0L to 0L)
         // The time counts from the first data, not from the first connection attempt.
         var dataAt = 0L
-        while (bytes.get() < limit && workers.any { it.isActive }) {
-            if (dataAt == 0L) { if (elapsedMs(t0) > FIRST_BYTE_MS) break } else if (elapsedMs(dataAt) > MEASURE_MS) break
+        while (bytes.get() < limit && workers.any { it.isActive } && !enough()) {
+            if (dataAt == 0L) { if (elapsedMs(t0) > FIRST_BYTE_MS) break } else if (elapsedMs(dataAt) > maxMs) break
             delay(200)
             if (dataAt == 0L && bytes.get() > 0) dataAt = nanos()
             samples += (nanos() - t0) to bytes.get()
@@ -526,15 +527,23 @@ open class SpeedEngine(
      * is taken away briefly, which leaves it nothing but to choose again.
      * Some modems still go back to the old cell after all that, and only read
      * the lock when they start: [restart] allows that ([restartRadio]), for a
-     * lock the user set, not for each of a test's.
+     * lock the user set, not for each of a test's. A phone that settles on
+     * another cell after that doesn't follow the lock, and nothing below would
+     * change its mind: no point in waiting longer.
      * Never on the word of the reply alone: the modem may not follow the lock.
      */
     suspend fun moveTo(sim: Int, want: LteCellLockEntry, m: ModemTraits, restart: Boolean = false): Moved {
         var on: LteCell? = null
-        suspend fun there(ms: Long): Boolean {
+        var settled = false
+        suspend fun there(ms: Long, settledMs: Long = Long.MAX_VALUE): Boolean {
             val t0 = nanos()
+            var other: Pair<Int, Int>? = null
+            var since = t0
             do {
                 on = sampler(sim)?.let(::primaryLteCell)
+                val cell = on?.let { it.earfcn to it.pci }
+                if (cell != other) { other = cell; since = nanos() }
+                if (cell != null && cell != want.earfcn to want.pci && elapsedMs(since) >= settledMs) { settled = true; return false }
                 if (on?.earfcn == want.earfcn && on?.pci == want.pci) {
                     // Twice in a row: a handover back can follow at once.
                     delay(1000)
@@ -545,10 +554,15 @@ open class SpeedEngine(
             } while (elapsedMs(t0) < ms)
             return false
         }
-        if (there(3_000)) return Moved(true, on)
+        // Every look is another 2 s for a phone that needs the restart anyway.
+        if (there(if (restart) 2_000 else 3_000)) return Moved(true, on)
         if (inCall()) return Moved(false, on, call = true)
         if (restart) {
-            if (restartRadio() && there(25_000)) return Moved(true, on)
+            if (restartRadio() && there(25_000, settledMs = 5_000)) return Moved(true, on)
+            if (settled) {
+                AppLog.w(TAG, "SIM $sim: locked to $want but settled on $on")
+                return Moved(false, on)
+            }
         } else {
             withContext(io) { runCatching { bind(sim); daemon.reattach() } }
             if (there(7_000)) return Moved(true, on)

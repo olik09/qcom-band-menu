@@ -216,7 +216,9 @@ class FakeEngine(val time: VirtualTime, val modem: FakeModem, context: Context =
     override fun simReady(sim: Int) = simIn
     var restarts = 0
     override fun inCall() = calling
-    override suspend fun restartRadio(): Boolean { restarts++; delay(4000); modem.restart(); return true }
+    /** Flight mode can be switched from here. */
+    var canRestart = true
+    override suspend fun restartRadio(): Boolean { if (!canRestart) return false; restarts++; delay(4000); modem.restart(); return true }
     /** Choose for real, from downloads and checks that are simulated. */
     var reallyChoose = false
     /** The check pages are held back, the servers aren't. */

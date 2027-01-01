@@ -444,6 +444,7 @@ class FindersTest {
     fun closingTheAppWhileMovingToACellIsUndoneNextTime() {
         val p = CellPlanner(engine, lock, scope)
         modem.followsLteLock = false
+        engine.canRestart = false
         p.edit(1) { it.toggle(b3).toggle(b28) }
         p.apply(1, traits, measurable = true)
         // The seconds in which the current band is taken away.
@@ -484,6 +485,58 @@ class FindersTest {
         assertEquals(modem.on!!.pci, miss.on.pci)
         assertFalse(miss.back)
         assertNull("another channel doesn't disturb it", miss.strongerBy)
+    }
+
+    private fun timed(p: CellPlanner, measurable: Boolean = true): Long {
+        val t0 = time.ms
+        p.apply(1, traits, measurable); time.run { !p.state.value.busy }
+        return (time.ms - t0).also { time.run() }
+    }
+
+    @Test
+    fun aCheckEndsAsSoonAsEveryCellIsInUse() {
+        val p = CellPlanner(engine, lock, scope)
+        p.edit(1) { it.toggle(b3).toggle(b28).toggle(n78) }
+        assertTrue(timed(p) < 11_000)
+        assertTrue(p.state.value.check!!.together)
+        // Again, already there, and with the radio restart.
+        assertTrue(timed(p) < 5_000)
+        p.undo(1, traits); time.run()
+        modem.readsLockAtStart = true
+        assertTrue(timed(p) < 15_000)
+        assertTrue(p.state.value.check!!.together)
+    }
+
+    @Test
+    fun aLockNotFollowedIsReportedSoon() {
+        modem.followsLteLock = false
+        val p = CellPlanner(engine, lock, scope)
+        p.edit(1) { it.toggle(b3).toggle(b28) }
+        assertTrue(timed(p) < 20_000)
+        assertEquals(28, p.state.value.miss!!.on.band)
+        assertEquals("nothing was taken away for it", setOf(3, 28), modem.state.lteBands)
+    }
+
+    @Test
+    fun aStoppedCheckKeepsTheCells() {
+        // The network never adds B7, so the check would go on to its end.
+        val b7 = PlanCell(Rat.LTE, 3100, 5, 7)
+        val p = CellPlanner(engine, lock, scope)
+        p.edit(1) { it.toggle(b3).toggle(b28).toggle(b7) }
+        p.apply(1, traits, measurable = true)
+        time.run { p.state.value.check?.status?.get(b28) == PlanStatus.ACTIVE }
+        assertTrue(p.state.value.busy)
+        assertEquals("shown while it runs", PlanStatus.ACTIVE, p.state.value.check!!.status[b3])
+        p.skipCheck(); time.run()
+        val s = p.state.value
+        assertFalse(s.busy)
+        assertTrue(s.skipped)
+        assertFalse(s.noData)
+        assertNull(s.error)
+        assertEquals(listOf(LteCellLockEntry(394, 1450)), modem.lteLock)
+        assertFalse(modem.traffic)
+        p.undo(1, traits); time.run()
+        assertEquals(stock, modem.state)
     }
 
     @Test

@@ -402,7 +402,11 @@
     <string name="plan_no_5g">none chosen, 5G will be off</string>
     <string name="plan_limits">Primaries are locked. Secondaries are allowed, but the network decides which it adds and in what order.</string>
     <string name="plan_applying">Applying and moving to the primary cell. If needed, flight mode turns on for a few seconds…</string>
-    <string name="plan_checking">Checking with a short download…</string>
+    <string name="plan_checking">Applied. Checking with a short download…</string>
+    <string name="plan_skip">Stop checking, keep the cells</string>
+    <string name="plan_skipped">Applied. You stopped the check before it was done.</string>
+    <string name="plan_looking">Waiting…</string>
+    <string name="plan_unseen">Not seen yet</string>
     <string name="plan_all">All chosen cells are working together</string>
     <string name="plan_not_all">Not all of them came together</string>
     <string name="plan_no_data">No mobile data with this choice. Tap Undo to go back.</string>

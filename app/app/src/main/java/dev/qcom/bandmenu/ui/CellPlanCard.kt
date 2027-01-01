@@ -40,7 +40,8 @@ internal fun CellPlanCard(
     onPrimary: (PlanCell) -> Unit,
     onClear: () -> Unit,
     onApply: () -> Unit,
-    onUndo: () -> Unit
+    onUndo: () -> Unit,
+    onSkipCheck: () -> Unit
 ) {
     val plan = state.plan
     var saving by remember { mutableStateOf(false) }
@@ -54,9 +55,12 @@ internal fun CellPlanCard(
                 Spacer(Modifier.height(10.dp))
                 Secondary(stringResource(R.string.plan_limits))
             }
+            val live = state.stage == Stage.CHECKING
             state.check?.let { check ->
                 Spacer(Modifier.height(12.dp))
-                if (state.noData) ErrorText(stringResource(R.string.plan_no_data))
+                if (live) Unit
+                else if (state.skipped && !check.together) Secondary(stringResource(R.string.plan_skipped))
+                else if (state.noData) ErrorText(stringResource(R.string.plan_no_data))
                 else Text(
                     stringResource(if (check.together) R.string.plan_all else R.string.plan_not_all),
                     style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.SemiBold,
@@ -69,7 +73,9 @@ internal fun CellPlanCard(
                         Text("${plan.role(c)}  ${c.label}", style = MiuixTheme.textStyles.body2, modifier = Modifier.weight(1f))
                         val elsewhere = state.miss?.takeIf { it.want == c && !good }
                         Text(
-                            if (elsewhere != null) stringResource(R.string.plan_stayed, name(elsewhere.on)) else stringResource(when (status) {
+                            if (elsewhere != null) stringResource(R.string.plan_stayed, name(elsewhere.on))
+                            else if (!good && (live || state.skipped)) stringResource(if (live) R.string.plan_looking else R.string.plan_unseen)
+                            else stringResource(when (status) {
                                 PlanStatus.ACTIVE -> R.string.plan_active
                                 PlanStatus.READY -> R.string.plan_ready
                                 PlanStatus.OTHER_ROLE -> R.string.plan_other_role
@@ -81,7 +87,7 @@ internal fun CellPlanCard(
                         )
                     }
                 }
-                state.miss?.let { m ->
+                state.miss?.takeIf { !live }?.let { m ->
                     Spacer(Modifier.height(8.dp))
                     val louder = m.strongerBy?.takeIf { it >= CLEARLY_STRONGER }
                     ErrorText(stringResource(if (m.back) R.string.plan_moved_back else R.string.plan_not_followed, name(m.on), m.want.label) +
@@ -102,6 +108,10 @@ internal fun CellPlanCard(
                     Stage.UNDOING -> R.string.finder_restoring
                     else -> R.string.plan_applying
                 }), style = MiuixTheme.textStyles.body1)
+                if (live) {
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(stringResource(R.string.plan_skip), onSkipCheck, modifier = Modifier.fillMaxWidth())
+                }
             }
             if (!plan.isEmpty && !state.busy && profiles.none { it.plan.sameCells(plan) }) {
                 Spacer(Modifier.height(12.dp))

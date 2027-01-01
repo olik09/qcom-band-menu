@@ -2660,7 +2660,19 @@ en = Primaries are locked. Secondaries are allowed, but the network decides whic
 en = Applying and moving to the primary cell. If needed, flight mode turns on for a few seconds…
 
 [plan.checking]
-en = Checking with a short download…
+en = Applied. Checking with a short download…
+
+[plan.skip]
+en = Stop checking, keep the cells
+
+[plan.skipped]
+en = Applied. You stopped the check before it was done.
+
+[plan.looking]
+en = Waiting…
+
+[plan.unseen]
+en = Not seen yet
 
 [plan.all]
 en = All chosen cells are working together
