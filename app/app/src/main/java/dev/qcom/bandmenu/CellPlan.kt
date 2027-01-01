@@ -37,7 +37,15 @@ fun planCell(t: LockTarget, seen: List<SeenNrArfcn>, nrHardware: Set<Int>): Plan
 }
 
 /** The first of each list is the primary, the rest are its secondaries in order. */
-data class CellPlan(val lte: List<PlanCell> = emptyList(), val nr: List<PlanCell> = emptyList()) {
+data class CellPlan(
+    val lte: List<PlanCell> = emptyList(), val nr: List<PlanCell> = emptyList(),
+    /** PCIs that may stand in for the 4G primary, on its channel ([mainCells]). */
+    val backups: List<Int> = emptyList()
+) {
+    /** What to lock 4G to. */
+    val lteLocks: List<LteCellLockEntry> get() = lte.firstOrNull()?.entry()?.let { p -> listOf(p) + backups.map { LteCellLockEntry(pci = it, earfcn = p.earfcn) } }.orEmpty()
+    /** "B3 · 258 (4, 259) + n78 · 56" */
+    val mainsLabel: String get() = cells.joinToString(" + ") { c -> c.label + if (backups.isNotEmpty() && c === lte.firstOrNull()) backups.joinToString(", ", " (", ")") else "" }
     val isEmpty get() = lte.isEmpty() && nr.isEmpty()
     val cells get() = lte + nr
 
@@ -100,8 +108,18 @@ fun mainCells(readings: List<NetworkSnapshot>, nrHardware: Set<Int>): CellPlan {
     val nr = most(Rat.NR, readings.filter { s ->
         s.mode == ServiceMode.NR_SA || (s.mode == ServiceMode.NR_NSA && primaryLteCell(s)?.let { it.earfcn.toLong() == lte?.channel && it.pci == lte.pci } == true)
     })
-    return CellPlan(listOfNotNull(lte), listOfNotNull(nr))
+    // Locked to one cell alone, a phone at the edge of it fell to 2G although others on the
+    // channel were as strong. Those keep the band and the 5G cell just as well.
+    fun rsrp(of: (LteCell) -> Boolean) = readings.flatMap(::allLteCells).filter { it.earfcn.toLong() == lte?.channel && of(it) }.mapNotNull { it.rsrp }
+    val mine = rsrp { it.pci == lte?.pci }.takeIf { it.isNotEmpty() }?.average()
+    val backups = if (mine == null) emptyList() else readings.flatMap(::allLteCells).filter { it.earfcn.toLong() == lte?.channel && it.pci != lte.pci }
+        .map { it.pci }.distinct().map { p -> p to rsrp { it.pci == p } }.filter { it.second.isNotEmpty() && it.second.average() >= mine - BACKUP_DB }
+        .sortedByDescending { it.second.average() }.take(MAX_BACKUPS).map { it.first }.sorted()
+    return CellPlan(listOfNotNull(lte), listOfNotNull(nr), backups)
 }
+
+private const val BACKUP_DB = 6
+private const val MAX_BACKUPS = 4
 
 enum class PlanStatus {
     /** In use in the role chosen. */

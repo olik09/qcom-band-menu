@@ -514,6 +514,10 @@ open class SpeedEngine(
     suspend fun returnFrom(sim: Int, m: ModemTraits, before: Int?) {
         delay(2000)
         val on = sampler(sim)?.let(::primaryLteBand)
+        val cell = sampler(sim)?.let(::primaryLteCell)
+        val locks = read(sim)?.locks?.lte?.locks.orEmpty()
+        // A lock that was put back is only followed when the phone next picks a cell.
+        if (cell != null && locks.isNotEmpty() && locks.none { it.earfcn == cell.earfcn && it.pci == cell.pci }) return reconnect(sim)
         if (before != null && on == null) findSignal(sim, patienceMs = 15_000)
         else if (before != null && on != before) lookAround(sim, m)
     }
@@ -542,7 +546,7 @@ open class SpeedEngine(
     }
 
     /** Lets go of the connection and makes it anew; no setting changes. */
-    suspend fun reconnect(sim: Int) = withContext(io) { runCatching { bind(sim); daemon.reattach() } }
+    suspend fun reconnect(sim: Int) { withContext(io) { runCatching { bind(sim); daemon.reattach() } } }
 
     /** What [moveTo] came to: whether the phone is on the cell, and the one it is on. [call] = not tried, because of a call. */
     class Moved(val held: Boolean, val on: LteCell?, val call: Boolean = false)
@@ -560,7 +564,8 @@ open class SpeedEngine(
      * change its mind: no point in waiting longer.
      * Never on the word of the reply alone: the modem may not follow the lock.
      */
-    suspend fun moveTo(sim: Int, want: LteCellLockEntry, m: ModemTraits, restart: Boolean = false): Moved {
+    suspend fun moveTo(sim: Int, want: LteCellLockEntry, m: ModemTraits, restart: Boolean = false, /** Locked as well, so as good. */ backups: List<Int> = emptyList()): Moved {
+        fun wanted(c: LteCell?) = c != null && c.earfcn == want.earfcn && (c.pci == want.pci || c.pci in backups)
         var on: LteCell? = null
         var settled = false
         suspend fun there(ms: Long, settledMs: Long = Long.MAX_VALUE): Boolean {
@@ -571,12 +576,12 @@ open class SpeedEngine(
                 on = sampler(sim)?.let(::primaryLteCell)
                 val cell = on?.let { it.earfcn to it.pci }
                 if (cell != other) { other = cell; since = nanos() }
-                if (cell != null && cell != want.earfcn to want.pci && elapsedMs(since) >= settledMs) { settled = true; return false }
-                if (on?.earfcn == want.earfcn && on?.pci == want.pci) {
+                if (cell != null && !wanted(on) && elapsedMs(since) >= settledMs) { settled = true; return false }
+                if (wanted(on)) {
                     // Twice in a row: a handover back can follow at once.
                     delay(1000)
                     on = sampler(sim)?.let(::primaryLteCell) ?: on
-                    if (on?.earfcn == want.earfcn && on?.pci == want.pci) return true
+                    if (wanted(on)) return true
                 }
                 delay(500)
             } while (elapsedMs(t0) < ms)
@@ -620,33 +625,33 @@ open class SpeedEngine(
 
     /**
      * Sets [state] and locks [lte] and [nr], in place of any lock in [now].
-     * Null [lte] = the 4G lock stays as it is. Null when done, else what went wrong.
+     * Empty [lte] = the 4G lock stays as it is. Null when done, else what went wrong.
      */
-    suspend fun setCells(sim: Int, m: ModemTraits, state: SimState, lte: LteCellLockEntry?, nr: PlanCell?, now: Reading): String? {
+    suspend fun setCells(sim: Int, m: ModemTraits, state: SimState, lte: List<LteCellLockEntry>, nr: PlanCell?, now: Reading): String? {
         val locks = now.locks.lte.locks
-        val same = locks.singleOrNull() == lte
+        val same = locks.toSet() == lte.toSet()
         // Old locks first: they may be on bands that [state] leaves out.
-        if (lte != null && locks.isNotEmpty() && !same) lockLte(emptyList(), locks)?.let { return it }
+        if (lte.isNotEmpty() && locks.isNotEmpty() && !same) lockLte(emptyList(), locks)?.let { return it }
         lockNr(null, now.locks.nr)?.let { return it }
         apply(sim, state, m)?.let { return it }
-        if (lte != null && !same) lockLte(listOf(lte), emptyList())?.let { return it }
+        if (lte.isNotEmpty() && !same) lockLte(lte, emptyList())?.let { return it }
         return nr?.let { lockNr(it, NrCellLockState()) }
     }
 
     /** Main cells the app locked for a choice of bands, so that choosing others later can release them. */
-    data class Mains(val lte: LteCellLockEntry? = null, val nrArfcn: Long? = null)
+    data class Mains(/** The primary first, then its backups. */ val lte: List<LteCellLockEntry> = emptyList(), val nrArfcn: Long? = null)
 
     fun mains(sim: Int) = Mains(
-        prefs.getString(mainKey(sim), null)?.split(':')?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == 2 }?.let { (e, p) -> LteCellLockEntry(pci = p, earfcn = e) },
+        prefs.getString(mainKey(sim), null)?.split(':')?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size >= 2 }?.let { n -> n.drop(1).map { LteCellLockEntry(pci = it, earfcn = n[0]) } }.orEmpty(),
         prefs.getLong(nrMainKey(sim), 0L).takeIf { it > 0 }
     )
 
     fun rememberMains(sim: Int, m: Mains) = prefs.edit().apply {
-        if (m.lte == null) remove(mainKey(sim)) else putString(mainKey(sim), "${m.lte.earfcn}:${m.lte.pci}")
+        if (m.lte.isEmpty()) remove(mainKey(sim)) else putString(mainKey(sim), (listOf(m.lte[0].earfcn) + m.lte.map { it.pci }).joinToString(":"))
         if (m.nrArfcn == null) remove(nrMainKey(sim)) else putLong(nrMainKey(sim), m.nrArfcn)
     }.apply()
 
-    fun rememberMain(sim: Int, cell: LteCellLockEntry?) = rememberMains(sim, Mains(cell))
+    fun rememberMain(sim: Int, cell: LteCellLockEntry?) = rememberMains(sim, Mains(listOfNotNull(cell)))
 
     /** Locks NR to [want], the cell if its PCI is known and else the frequency; null removes a lock in [have]. */
     suspend fun lockNr(want: PlanCell?, have: NrCellLockState): String? {
@@ -681,7 +686,7 @@ open class SpeedEngine(
      */
     suspend fun dropMain(sim: Int) {
         val (lte, nr) = mains(sim)
-        if (lte == null && nr == null) return
+        if (lte.isEmpty() && nr == null) return
         val now = read(sim) ?: return
         val error = unlockMains(sim, now)
         AppLog.i(TAG, "SIM $sim: chosen main cells released (4G $lte, 5G $nr)${error?.let { ", failed: $it" } ?: ""}")
@@ -691,7 +696,7 @@ open class SpeedEngine(
 
     /** The locks of [mains] that are in place in [now]. */
     fun holdsMains(sim: Int, now: Reading): Boolean = mains(sim).let { (lte, nr) ->
-        (lte != null && now.locks.lte.locks.singleOrNull() == lte) || (nr != null && heldNr(now) == nr)
+        (lte.isNotEmpty() && now.locks.lte.locks.toSet() == lte.toSet()) || (nr != null && heldNr(now) == nr)
     }
 
     private fun heldNr(now: Reading): Long? =
@@ -702,7 +707,7 @@ open class SpeedEngine(
         val (lte, nr) = mains(sim)
         var error: String? = null
         val locks = now.locks.lte.locks
-        if (lte != null && locks.singleOrNull() == lte) error = lockLte(emptyList(), locks)
+        if (lte.isNotEmpty() && locks.toSet() == lte.toSet()) error = lockLte(emptyList(), locks)
         if (nr != null && heldNr(now) == nr) error = lockNr(null, now.locks.nr) ?: error
         return error
     }

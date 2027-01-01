@@ -2443,6 +2443,9 @@ en = Lock {cells}
 [finder.lock_help]
 en = Keeps the phone on the main cells this was measured on. Turn it off if you move around.
 
+[finder.lock_backups]
+en = The PCIs in brackets are about as strong and may stand in.
+
 [finder.locked]
 en = Applied and locked to {cells}
 

@@ -180,7 +180,8 @@ The pictures of this fork's features show sample data, not a real network.
   during a call: the connection drops on and off.
 - The result is the average speed once the download is up to pace, not the peak.
 - **Use selected** also locks the main 4G and 5G cells the result was measured on, which
-  the switch above it can turn off. Without that the same bands can soon be led by
+  the switch above it can turn off. Other 4G cells on the same channel that were about
+  as strong are allowed as well, or a weak main cell could leave the phone on 2G. Without the lock the same bands can soon be led by
   another cell, at another speed.
 - **Stop** keeps what was found or measured so far. The rest of a test can be run later.
 - The settings and cell locks from before are put back after a test. If the app is

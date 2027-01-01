@@ -521,8 +521,8 @@ internal fun LockCells(cells: CellPlan, on: Boolean, onChange: (Boolean) -> Unit
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.finder_lock, cells.cells.joinToString(" + ") { it.label }), style = MiuixTheme.textStyles.body1)
-            Secondary(stringResource(R.string.finder_lock_help))
+            Text(stringResource(R.string.finder_lock, cells.mainsLabel), style = MiuixTheme.textStyles.body1)
+            Secondary(stringResource(R.string.finder_lock_help) + if (cells.backups.isEmpty()) "" else " " + stringResource(R.string.finder_lock_backups))
         }
         Spacer(Modifier.width(12.dp))
         Switch(checked = on, onCheckedChange = null)

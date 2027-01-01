@@ -66,11 +66,11 @@ class CellPlanner(private val engine: SpeedEngine, private val modemLock: Mutex,
         _state.update { it.copy(canUndo = true) }
         val main = plan.lte.firstOrNull()?.entry()
         // Before the locks are set: closed halfway, the app still knows them as its own.
-        engine.rememberMains(sim, SpeedEngine.Mains(if (plan.lte.isEmpty()) engine.mains(sim).lte else main, plan.nr.firstOrNull()?.channel))
+        engine.rememberMains(sim, SpeedEngine.Mains(if (plan.lte.isEmpty()) engine.mains(sim).lte else listOfNotNull(main), plan.nr.firstOrNull()?.channel))
         // Without 4G rows, 4G stays as it is.
         // A 4G row without a PCI can't be locked, but an old lock would contradict it.
         val error = (if (main == null && plan.lte.isNotEmpty()) engine.lockLte(emptyList(), original.locks.lte.locks) else null)
-            ?: engine.setCells(sim, m, plan.state(original.state, m), main, plan.nr.firstOrNull(), original)
+            ?: engine.setCells(sim, m, plan.state(original.state, m), listOfNotNull(main), plan.nr.firstOrNull(), original)
         val moved = if (error == null && main != null) engine.moveTo(sim, main, m, restart = true) else null
         after = engine.read(sim)?.also(engine::publish)
         if (error != null) return@run fail(error)

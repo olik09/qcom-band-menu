@@ -498,10 +498,10 @@ class MainActivity : ComponentActivity() {
                             ?: a.moved?.let { m ->
                                 val on = m.on?.let { "B${it.band} \u00B7 ${it.pci}" } ?: "\u2013"
                                 if (m.call) getString(R.string.lock_in_call)
-                                else if (m.held && a.cells != null) getString(R.string.finder_locked, a.cells.cells.joinToString(" + ") { it.label })
+                                else if (m.held && a.cells != null) getString(R.string.finder_locked, a.cells.mainsLabel)
                                 else getString(if (m.held) R.string.combo_main_held else R.string.combo_main_not_held, on)
                             }
-                            ?: a.cells?.let { c -> getString(R.string.finder_locked, c.cells.joinToString(" + ") { it.label }) }
+                            ?: a.cells?.let { c -> getString(R.string.finder_locked, c.mainsLabel) }
                             ?: a.combo?.let { getString(R.string.combo_applied, it.label) }
                             ?: a.now?.let { getString(R.string.agg_opened_now, it.bands) }
                             ?: getString(R.string.agg_opened)

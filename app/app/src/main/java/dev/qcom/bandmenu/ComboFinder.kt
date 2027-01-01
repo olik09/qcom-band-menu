@@ -156,14 +156,14 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
                 val main = cells.lte.firstOrNull()?.entry()
                 val nr = cells.nr.firstOrNull()
                 // Before the locks are set: closed halfway, the app still knows them as its own.
-                engine.rememberMains(sim, SpeedEngine.Mains(main ?: engine.mains(sim).lte, nr?.channel))
-                val error = engine.setCells(sim, modem, target(now.state), main, nr, now)
+                engine.rememberMains(sim, SpeedEngine.Mains(cells.lteLocks.ifEmpty { engine.mains(sim).lte }, nr?.channel))
+                val error = engine.setCells(sim, modem, target(now.state), cells.lteLocks, nr, now)
                 if (error == null) engine.forget(sim)
-                val moved = main?.takeIf { error == null }?.let { engine.moveTo(sim, it, modem, restart = true) }
+                val moved = main?.takeIf { error == null }?.let { engine.moveTo(sim, it, modem, restart = true, backups = cells.backups) }
                 // The 5G side is set up with the connection, so one from before the lock may still be led by another cell.
                 if (error == null && nr != null) engine.reconnect(sim)
                 engine.read(sim)?.let(engine::publish)
-                AppLog.i(TAG, "SIM $sim: locked to ${cells.cells.map { "${it.label}@${it.channel}" }}: ${error ?: "4G held ${moved?.held}"}")
+                AppLog.i(TAG, "SIM $sim: locked to ${cells.mainsLabel} on ${cells.cells.map { it.channel }}: ${error ?: "4G held ${moved?.held}"}")
                 _applied.emit(Applied(sim, null, error, moved = moved, cells = cells))
             } } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 AppLog.e(TAG, "lock failed", e)

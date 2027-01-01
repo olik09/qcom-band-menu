@@ -332,6 +332,7 @@
     <string name="finder_in_use">Same settings as now</string>
     <string name="finder_lock">Lock %1$s</string>
     <string name="finder_lock_help">Keeps the phone on the main cells this was measured on. Turn it off if you move around.</string>
+    <string name="finder_lock_backups">The PCIs in brackets are about as strong and may stand in.</string>
     <string name="finder_locked">Applied and locked to %1$s</string>
     <string name="finder_again">Test again</string>
     <string name="finder_warn_no_service">This one had no mobile data here. You can still use it, but you may be offline until you change it.</string>

@@ -287,6 +287,34 @@ class FindersTest {
         assertTrue(modem.lteLock.isEmpty() && modem.nrLock == null)
     }
 
+    /** As on a OnePlus 15: locked to one weak cell, it fell to 2G while others on the channel were as strong. */
+    @Test
+    fun cellsAboutAsStrongMayStandIn() {
+        fun near(pci: Int, rsrp: Double, ch: Long = 9260) = dev.qcom.bandmenu.network.Neighbor(Rat.LTE, "EARFCN", ch, "PCI", "$pci",
+            listOf(dev.qcom.bandmenu.network.Metric("RSRP", dev.qcom.bandmenu.network.MetricKind.RSRP, Rat.LTE, rsrp, "dBm")), null)
+        val s = modem.snapshot().copy(neighbors = listOf(near(4, -101.5), near(259, -104.0), near(310, -107.5), near(7, -90.0, 1279)))
+        val cells = mainCells(listOf(s, s), modem.hw.nr)
+        assertEquals(256, cells.lte.single().pci)
+        assertEquals("310 is too weak, 7 is on another channel", listOf(4, 259), cells.backups)
+        assertEquals("B28 \u00B7 256 (4, 259)", cells.mainsLabel)
+
+        combos.lockTo(1, traits, { it }, cells); time.run()
+        assertEquals(setOf(256, 4, 259).map { LteCellLockEntry(it, 9260) }.toSet(), modem.lteLock.toSet())
+        val f = SpeedFinder(engine, lock, scope)
+        speedRun(f)
+        assertTrue("a test isn't held to them", f.state.value.results.any { it.preset == AggregationPreset.LTE_MID && it.failure == null })
+        assertEquals(3, modem.lteLock.size)
+        assertEquals("back on the locked cell after the test", 256 to 28, modem.on!!.let { it.pci to it.band })
+        // Standing on a backup is as good: no restart for it.
+        val before = engine.restarts
+        var moved: SpeedEngine.Moved? = null
+        scope.launch { kotlinx.coroutines.delay(5000); moved = engine.moveTo(1, LteCellLockEntry(4, 9260), traits, restart = true, backups = listOf(256)) }; time.run()
+        assertTrue(moved!!.held)
+        assertEquals(before, engine.restarts)
+        scope.launch { engine.dropMain(1) }; time.run()
+        assertTrue(modem.lteLock.isEmpty())
+    }
+
     @Test
     fun aLockSetByHandStaysOnDuringASpeedTest() {
         modem.lteLock = listOf(LteCellLockEntry(394, 1450))
