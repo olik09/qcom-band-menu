@@ -165,7 +165,7 @@ guessed from the signal strength: a weak band can be faster than a strong one.
 | Option | What it does |
 | --- | --- |
 | Aggregation | Applies a preset at once. Automatic also releases cell locks and makes the phone search again |
-| Find the fastest | Tests each preset with a download over mobile data |
+| Find the fastest | Tests each preset with a download over mobile data, by average speed |
 | Band combinations | Finds the bands on air, then lets you apply a combination or test them all |
 | Restore to stock | All bands and RATs, automatic operator, no locks, on every SIM |
 
@@ -178,6 +178,10 @@ The pictures of this fork's features show sample data, not a real network.
 
 - Tests use mobile data, and the app shows how much before it starts. Don't start one
   during a call: the connection drops on and off.
+- The result is the average speed once the download is up to pace, not the peak.
+- **Use selected** also locks the main 4G and 5G cells the result was measured on, which
+  the switch above it can turn off. Without that the same bands can soon be led by
+  another cell, at another speed.
 - **Stop** keeps what was found or measured so far. The rest of a test can be run later.
 - The settings and cell locks from before are put back after a test. If the app is
   closed in the middle, the Bands page offers to put them back the next time.

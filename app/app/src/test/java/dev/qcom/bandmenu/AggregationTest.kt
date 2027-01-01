@@ -147,9 +147,19 @@ class AggregationTest {
         // 2 s of nothing much, then 100 MB/s, sampled every 200 ms.
         val s = (0..30).map { i -> i * 200_000_000L to (if (i <= 10) i * 100_000L else 1_000_000L + (i - 10) * 20_000_000L) }
         assertEquals(800.0, steadyMbps(s), 1.0)
-        // Shorter than the window: the whole of it.
+        // Two points: the whole of it.
         assertEquals(800.0, steadyMbps(listOf(0L to 0L, 1_000_000_000L to 100_000_000L)), 0.1)
+        // Waiting for the first data isn't slowness.
+        assertEquals(800.0, steadyMbps(listOf(0L to 0L, 5_000_000_000L to 0L) + (1..10).map { 5_000_000_000L + it * 200_000_000L to it * 20_000_000L }), 1.0)
         assertEquals(0.0, steadyMbps(listOf(0L to 0L)), 0.0)
+    }
+
+    @Test
+    fun steadyRate_isWhatLastsNotAShortBurst() {
+        // 20 Mbps for 12 s, with 2 s at 112 in the middle.
+        var b = 0L
+        val s = (0..60).map { i -> if (i > 0) b += if (i in 26..35) 2_800_000L else 500_000L; i * 200_000_000L to b }
+        assertEquals((8 * 20 + 2 * 112) / 10.0, steadyMbps(s), 1.0)
     }
 
     @Test

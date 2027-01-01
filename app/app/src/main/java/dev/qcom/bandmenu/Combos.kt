@@ -161,7 +161,9 @@ data class ComboResult(
     val failure: SpeedFinder.Failure? = null,
     val detail: String? = null,
     /** The LTE primary it really ran on. */
-    val on: LteCell? = null
+    val on: LteCell? = null,
+    /** Both primaries, to lock. */
+    val cells: CellPlan = CellPlan()
 ) {
     /** False when a main cell was asked for and the phone was on another. */
     val mainHeld: Boolean get() = combo.main == null || on == null || (on.earfcn == combo.main.earfcn && on.pci == combo.main.pci)
@@ -188,7 +190,7 @@ data class ComboResult(
     fun plus(o: ComboResult): ComboResult = if (o.runs.isEmpty()) this else {
         val better = (o.runs.max()) > (runs.maxOrNull() ?: 0.0)
         copy(runs = runs + o.runs, aggregate = if (better) o.aggregate else aggregate, mode = if (better) o.mode else mode, failure = null, detail = null,
-            on = if (better) o.on else on)
+            on = if (better) o.on else on, cells = if (better) o.cells else cells)
     }
 }
 

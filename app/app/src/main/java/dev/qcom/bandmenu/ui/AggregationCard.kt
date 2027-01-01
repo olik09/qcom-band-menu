@@ -54,6 +54,10 @@ import dev.qcom.bandmenu.aggregationLimits
 import dev.qcom.bandmenu.availablePresets
 import dev.qcom.bandmenu.bestResult
 import dev.qcom.bandmenu.presetState
+import dev.qcom.bandmenu.CellPlan
+import dev.qcom.bandmenu.comboState
+import androidx.compose.foundation.selection.toggleable
+import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.DropdownEntry
@@ -237,9 +241,10 @@ internal fun AggregationCard(
         onDismiss = { showCombos = false },
         onScan = { combos.scan(sim, modem, bands) },
         onTest = { list, mb, more -> combos.test(sim, modem, list, mb, more) },
-        onUse = { combo ->
+        onUse = { combo, cells ->
             showCombos = false
-            combos.use(sim, modem, combo)
+            if (cells == null) combos.use(sim, modem, combo)
+            else combos.lockTo(sim, modem, { comboState(combo, it, independentNr) }, cells)
         }
     )
     SpeedFinderDialog(
@@ -253,9 +258,9 @@ internal fun AggregationCard(
             finder.start(SpeedFinder.Request(sim, modem, bands, url, mb))
         },
         inUse = { tested(it) == simState },
-        onUse = { preset ->
+        onUse = { preset, cells ->
             showFinder = false
-            tested(preset)?.let(onApply)
+            tested(preset)?.let { target -> if (cells == null) onApply(target) else combos.lockTo(sim, modem, { target }, cells) }
         }
     )
 }
@@ -302,7 +307,8 @@ private fun SpeedFinderDialog(
     onStart: (String, Int) -> Unit,
     /** Whether a result's settings are the ones applied now. */
     inUse: (AggregationPreset?) -> Boolean,
-    onUse: (AggregationPreset?) -> Unit
+    /** With the cells to lock, if any. */
+    onUse: (AggregationPreset?, CellPlan?) -> Unit
 ) {
     val state by finder.state.collectAsState()
     var url by remember(show) { mutableStateOf(engine.url) }
@@ -412,9 +418,12 @@ private fun SpeedFinderDialog(
                 )
             } else {
                 picked?.let { p ->
+                    val cells = p.cells.takeIf { p.failure == null && !it.isEmpty }
+                    var lock by remember { mutableStateOf(true) }
+                    if (cells != null) LockCells(cells, lock) { lock = it }
                     TextButton(
                         text = stringResource(R.string.finder_use),
-                        onClick = { onUse(p.preset) },
+                        onClick = { onUse(p.preset, cells?.takeIf { lock }) },
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.textButtonColorsPrimary()
                     )
@@ -502,6 +511,23 @@ internal fun Buttons(left: String, onLeft: () -> Unit, right: String, onRight: (
         TextButton(text = left, onClick = onLeft, modifier = Modifier.weight(1f))
         TextButton(text = right, onClick = onRight, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
     }
+}
+
+/** Whether choosing a result also locks the cells it was measured on. */
+@Composable
+internal fun LockCells(cells: CellPlan, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.finder_lock, cells.cells.joinToString(" + ") { it.label }), style = MiuixTheme.textStyles.body1)
+            Secondary(stringResource(R.string.finder_lock_help))
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = on, onCheckedChange = null)
+    }
+    Spacer(Modifier.height(12.dp))
 }
 
 @Composable

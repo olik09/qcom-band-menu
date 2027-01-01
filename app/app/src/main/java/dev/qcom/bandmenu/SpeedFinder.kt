@@ -19,7 +19,8 @@ import kotlinx.coroutines.withContext
  * Applies each aggregation preset in turn, measures a download over mobile
  * data and notes which carriers were in use, then puts the modem back as it
  * was. The first test is the user's own settings, so the others have something
- * to beat. Cell and PLMN locks are left alone throughout.
+ * to beat. Cell and PLMN locks set by hand are left alone throughout; cells an
+ * earlier result was locked to ([SpeedEngine.mains]) hold for that first test only.
  */
 class SpeedFinder(private val engine: SpeedEngine, private val modemLock: Mutex, private val scope: CoroutineScope) {
     enum class Stage { IDLE, CHOOSING, APPLYING, WAITING, MEASURING, RESTORING, DONE }
@@ -36,7 +37,9 @@ class SpeedFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
         /** False when the network didn't give what the preset is for. */
         val reached: Boolean = true,
         val failure: Failure? = null,
-        val detail: String? = null
+        val detail: String? = null,
+        /** The primaries it ran on. */
+        val cells: CellPlan = CellPlan()
     )
 
     enum class RunError { IN_CALL, DATA_OFF, NO_SERVER, NO_NETWORK, DATA_BLOCKED, DATA_SIGN_IN, DATA_SILENT, READ_FAILED, RESTORE_FAILED, UNEXPECTED;
@@ -146,7 +149,12 @@ class SpeedFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
             }
             _state.update { it.copy(servers = servers.urls.map { s -> URL(s).host }, plan = tests) }
             engine.save(reading)
+            var lifted = false
             for (preset in tests) {
+                if (preset != null && !lifted && engine.holdsMains(r.sim, reading)) {
+                    lifted = true
+                    engine.unlockMains(r.sim, reading)?.let { AppLog.w(TAG, "SIM ${r.sim}: $it") }
+                }
                 val result = test(r, servers.urls, preset, original, cellular)
                 AppLog.i(TAG, "SIM ${r.sim} ${preset ?: "current"}: $result")
                 _state.update { it.copy(results = it.results + result, liveMbps = 0.0) }
@@ -157,7 +165,7 @@ class SpeedFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
             if (_state.value.results.firstOrNull()?.failure != null) {
                 _state.update { it.copy(retesting = true) }
                 stage(Stage.APPLYING)
-                engine.apply(r.sim, original, r.modem)
+                if (lifted) { if (engine.restore(r.sim, r.modem)) engine.save(reading) } else engine.apply(r.sim, original, r.modem)
                 val again = test(r, servers.urls, null, original, cellular, settle = true)
                 AppLog.i(TAG, "SIM ${r.sim} current, again: $again")
                 _state.update { it.copy(results = listOf(again) + it.results.drop(1), liveMbps = 0.0) }
@@ -195,7 +203,7 @@ class SpeedFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
             stage(Stage.MEASURING)
             val m = engine.measure(r.sim, servers, r.megabytes, cellular, onRate = { rate -> _state.update { it.copy(liveMbps = rate) } })
             val result = Result(preset, m.mbps, m.aggregate, m.mode, m.mode in preset.modes(idle = false),
-                Failure.DOWNLOAD.takeIf { m.error != null }, m.error)
+                Failure.DOWNLOAD.takeIf { m.error != null }, m.error, mainCells(m.seen, r.modem.hardware.nr))
             if (m.error == null) return result
             last = result
         }

@@ -38,6 +38,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.qcom.bandmenu.CellPlan
 import dev.qcom.bandmenu.Combo
 import dev.qcom.bandmenu.ComboFinder
 import dev.qcom.bandmenu.ComboFinder.Stage
@@ -78,7 +79,8 @@ internal fun ComboDialog(
     onScan: () -> Unit,
     /** The combinations, MB for each, and whether they add to the results there are. */
     onTest: (List<Combo>, Int, Boolean) -> Unit,
-    onUse: (Combo) -> Unit
+    /** With the cells to lock, if any. */
+    onUse: (Combo, CellPlan?) -> Unit
 ) {
     val state by finder.state.collectAsState()
     if (show && state.running) {
@@ -118,7 +120,7 @@ internal fun ComboDialog(
                 }
                 StopButton(state.stage != Stage.RESTORING, choose = state.cells.isNotEmpty()) { finder.stop() }
             }
-            state.stage == Stage.READY -> Ready(state, finder, onDismiss, onScan, { list, mb -> onTest(list, mb, false) }, onUse)
+            state.stage == Stage.READY -> Ready(state, finder, onDismiss, onScan, { list, mb -> onTest(list, mb, false) }) { onUse(it, null) }
             else -> Results(state, finder, onDismiss, { onTest(state.left, state.megabytes, true) }, onUse)
         }
     }
@@ -201,7 +203,7 @@ private fun Ready(
 }
 
 @Composable
-private fun Results(state: ComboFinder.State, finder: ComboFinder, onDismiss: () -> Unit, onRest: () -> Unit, onUse: (Combo) -> Unit) {
+private fun Results(state: ComboFinder.State, finder: ComboFinder, onDismiss: () -> Unit, onRest: () -> Unit, onUse: (Combo, CellPlan?) -> Unit) {
     val rows = remember(state.results) { ranked(state.results) }
     val best = remember(state.results, state.running) { if (state.running) null else bestCombo(state.results) }
     var picked by remember(best) { mutableStateOf(best?.combo) }
@@ -233,7 +235,10 @@ private fun Results(state: ComboFinder.State, finder: ComboFinder, onDismiss: ()
     }
     if (state.running) StopButton(state.stage != Stage.RESTORING, choose = state.results.isNotEmpty()) { finder.stop() } else {
         picked?.let { p ->
-            TextButton(text = stringResource(R.string.finder_use), onClick = { onUse(p) }, modifier = Modifier.fillMaxWidth(),
+            val cells = state.results.firstOrNull { it.combo == p }?.takeIf { it.failure == null && it.mainHeld }?.cells?.takeIf { !it.isEmpty }
+            var lock by remember { mutableStateOf(true) }
+            if (cells != null) LockCells(cells, lock) { lock = it }
+            TextButton(text = stringResource(R.string.finder_use), onClick = { onUse(p, cells?.takeIf { lock }) }, modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.textButtonColorsPrimary())
             Spacer(Modifier.height(12.dp))
         }

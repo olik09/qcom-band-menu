@@ -70,7 +70,8 @@ open class SpeedEngine(
 
     class Servers(val urls: List<String>, /** Why there are none. */ val error: String?, val noData: NoData? = null)
 
-    class Measured(val mbps: Double?, val aggregate: Aggregate?, val mode: ServiceMode?, val error: String?)
+    class Measured(val mbps: Double?, val aggregate: Aggregate?, val mode: ServiceMode?, val error: String?,
+        /** What was in use while it ran. */ val seen: List<NetworkSnapshot> = emptyList())
 
     private val appContext = context.applicationContext
     private fun elapsedMs(t0: Long) = (nanos() - t0) / 1_000_000
@@ -276,9 +277,11 @@ open class SpeedEngine(
         val workers = List(STREAMS) { i -> launch(io) { stream(servers, i, cellular, bytes, limit) { lastError[0] = it } } }
         // The carriers under load: idle, the network drops the secondary ones.
         var best: Pair<ServiceMode, Aggregate?>? = null
+        val seen = mutableListOf<NetworkSnapshot>()
         val watcher = launch {
             while (isActive) {
                 sampler(sim)?.takeIf { it.mode in DATA_MODES }?.let { s ->
+                    seen += s
                     onSnapshot(s)
                     val now = s.mode to aggregateOf(s)
                     if (best == null || rank(now) > rank(best!!)) best = now
@@ -303,9 +306,11 @@ open class SpeedEngine(
         // A fast link can reach the limit before the watcher's first reading.
         if (best == null) delay(700)
         watcher.cancel()
+        // The limit is reached somewhere within the last step; its idle rest isn't slowness.
+        if (bytes.get() >= limit && samples.size > 4) samples.removeAt(samples.lastIndex)
         // A trickle that died isn't a speed.
         val ok = bytes.get() >= MIN_BYTES
-        Measured(if (ok) steadyMbps(samples) else null, best?.second, best?.first, if (ok) null else lastError[0] ?: "timeout")
+        Measured(if (ok) steadyMbps(samples) else null, best?.second, best?.first, if (ok) null else lastError[0] ?: "timeout", seen)
     }
 
     private fun rank(v: Pair<ServiceMode, Aggregate?>) =
@@ -536,6 +541,9 @@ open class SpeedEngine(
         return restartRadio(sparingHotspot = false) && back(45_000)
     }
 
+    /** Lets go of the connection and makes it anew; no setting changes. */
+    suspend fun reconnect(sim: Int) = withContext(io) { runCatching { bind(sim); daemon.reattach() } }
+
     /** What [moveTo] came to: whether the phone is on the cell, and the one it is on. [call] = not tried, because of a call. */
     class Moved(val held: Boolean, val on: LteCell?, val call: Boolean = false)
 
@@ -610,6 +618,21 @@ open class SpeedEngine(
         return Moved(false, on)
     }
 
+    /**
+     * Sets [state] and locks [lte] and [nr], in place of any lock in [now].
+     * Null [lte] = the 4G lock stays as it is. Null when done, else what went wrong.
+     */
+    suspend fun setCells(sim: Int, m: ModemTraits, state: SimState, lte: LteCellLockEntry?, nr: PlanCell?, now: Reading): String? {
+        val locks = now.locks.lte.locks
+        val same = locks.singleOrNull() == lte
+        // Old locks first: they may be on bands that [state] leaves out.
+        if (lte != null && locks.isNotEmpty() && !same) lockLte(emptyList(), locks)?.let { return it }
+        lockNr(null, now.locks.nr)?.let { return it }
+        apply(sim, state, m)?.let { return it }
+        if (lte != null && !same) lockLte(listOf(lte), emptyList())?.let { return it }
+        return nr?.let { lockNr(it, NrCellLockState()) }
+    }
+
     /** Main cells the app locked for a choice of bands, so that choosing others later can release them. */
     data class Mains(val lte: LteCellLockEntry? = null, val nrArfcn: Long? = null)
 
@@ -660,14 +683,28 @@ open class SpeedEngine(
         val (lte, nr) = mains(sim)
         if (lte == null && nr == null) return
         val now = read(sim) ?: return
-        var error: String? = null
-        val locks = now.locks.lte.locks
-        if (lte != null && locks.singleOrNull() == lte) error = lockLte(emptyList(), locks)
-        val held = now.locks.nr.takeIf { it.active }?.let { l -> (l.pciLock?.takeIf { it.arfcn > 0 }?.arfcn ?: l.arfcnLock?.firstOrNull()?.arfcn)?.toLong() }
-        if (nr != null && held == nr) error = lockNr(null, now.locks.nr) ?: error
+        val error = unlockMains(sim, now)
         AppLog.i(TAG, "SIM $sim: chosen main cells released (4G $lte, 5G $nr)${error?.let { ", failed: $it" } ?: ""}")
         read(sim)?.let(::publish)
         if (error == null) rememberMain(sim, null)
+    }
+
+    /** The locks of [mains] that are in place in [now]. */
+    fun holdsMains(sim: Int, now: Reading): Boolean = mains(sim).let { (lte, nr) ->
+        (lte != null && now.locks.lte.locks.singleOrNull() == lte) || (nr != null && heldNr(now) == nr)
+    }
+
+    private fun heldNr(now: Reading): Long? =
+        now.locks.nr.takeIf { it.active }?.let { l -> (l.pciLock?.takeIf { it.arfcn > 0 }?.arfcn ?: l.arfcnLock?.firstOrNull()?.arfcn)?.toLong() }
+
+    /** Takes those locks off, without forgetting them. */
+    suspend fun unlockMains(sim: Int, now: Reading): String? {
+        val (lte, nr) = mains(sim)
+        var error: String? = null
+        val locks = now.locks.lte.locks
+        if (lte != null && locks.singleOrNull() == lte) error = lockLte(emptyList(), locks)
+        if (nr != null && heldNr(now) == nr) error = lockNr(null, now.locks.nr) ?: error
+        return error
     }
 
     fun publish(r: Reading) { _changed.tryEmit(r) }
@@ -790,19 +827,16 @@ internal fun rateMbps(samples: List<Pair<Long, Long>>): Double {
 }
 
 /**
- * The speed once the download is up to pace: the best stretch of about two
- * seconds, so the slow start and the moment a carrier joins don't count
- * against a setting. A run shorter than that is measured whole.
+ * The speed that lasts: the average from the moment the download is up to pace.
+ * The first two seconds after the first data, or a third of a shorter run, don't
+ * count: there the connection still speeds up and the network adds carriers.
+ * Dips after that do count. The best two seconds of a run, as it was before,
+ * said 112 Mbps where a speed test then got 18.
  */
-internal fun steadyMbps(samples: List<Pair<Long, Long>>, windowNanos: Long = 2_000_000_000L): Double {
-    if (samples.size < 2) return 0.0
-    if (samples.last().first - samples.first().first <= windowNanos) return rateMbps(samples)
-    var best = 0.0
-    var start = 0
-    for (end in samples.indices) {
-        while (start + 1 < end && samples[end].first - samples[start + 1].first >= windowNanos) start++
-        if (samples[end].first - samples[start].first >= windowNanos)
-            best = maxOf(best, rateMbps(listOf(samples[start], samples[end])))
-    }
-    return best
+internal fun steadyMbps(samples: List<Pair<Long, Long>>): Double {
+    val run = samples.drop((samples.indexOfLast { it.second == 0L }).coerceAtLeast(0))
+    if (run.size < 2) return 0.0
+    val start = run.first().first
+    val skip = minOf(2_000_000_000L, (run.last().first - start) / 3)
+    return rateMbps(run.dropWhile { it.first - start < skip }.takeIf { it.size > 1 } ?: run)
 }

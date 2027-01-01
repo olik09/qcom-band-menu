@@ -311,7 +311,7 @@
     <string name="finder_title">Find the fastest</string>
     <string name="finder_summary">Tests each setting with a real download</string>
     <string name="finder_wrong_sim">Only for the SIM that carries mobile data</string>
-    <string name="finder_intro">Tries each setting on mobile data, then puts yours back. Data drops briefly between tests, so don\'t start it during a call. Cell locks stay on.</string>
+    <string name="finder_intro">Tries each setting on mobile data, then puts yours back. Data drops briefly between tests, so don\'t start it during a call. The result is the average speed, not the peak. Cell locks you set yourself stay on.</string>
     <string name="finder_url">Download address (leave empty for automatic)</string>
     <string name="finder_url_auto">Automatic</string>
     <string name="finder_server">Server: %1$s</string>
@@ -329,7 +329,10 @@
     <string name="finder_restoring">Putting your settings back…</string>
     <string name="finder_pending">Waiting</string>
     <string name="finder_recommended">Recommended</string>
-    <string name="finder_in_use">In use now</string>
+    <string name="finder_in_use">Same settings as now</string>
+    <string name="finder_lock">Lock %1$s</string>
+    <string name="finder_lock_help">Keeps the phone on the main cells this was measured on. Turn it off if you move around.</string>
+    <string name="finder_locked">Applied and locked to %1$s</string>
     <string name="finder_again">Test again</string>
     <string name="finder_warn_no_service">This one had no mobile data here. You can still use it, but you may be offline until you change it.</string>
     <string name="finder_warn_no_low">Without the low bands, signal may be weaker indoors and outside the city.</string>

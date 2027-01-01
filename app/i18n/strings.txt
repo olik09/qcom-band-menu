@@ -2381,7 +2381,7 @@ en = Tests each setting with a real download
 en = Only for the SIM that carries mobile data
 
 [finder.intro]
-en = Tries each setting on mobile data, then puts yours back. Data drops briefly between tests, so don't start it during a call. Cell locks stay on.
+en = Tries each setting on mobile data, then puts yours back. Data drops briefly between tests, so don't start it during a call. The result is the average speed, not the peak. Cell locks you set yourself stay on.
 
 [finder.url]
 en = Download address (leave empty for automatic)
@@ -2435,7 +2435,16 @@ en = Waiting
 en = Recommended
 
 [finder.in_use]
-en = In use now
+en = Same settings as now
+
+[finder.lock]
+en = Lock {cells}
+
+[finder.lock_help]
+en = Keeps the phone on the main cells this was measured on. Turn it off if you move around.
+
+[finder.locked]
+en = Applied and locked to {cells}
 
 [finder.again]
 en = Test again

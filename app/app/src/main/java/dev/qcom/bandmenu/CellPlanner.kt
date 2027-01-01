@@ -67,7 +67,10 @@ class CellPlanner(private val engine: SpeedEngine, private val modemLock: Mutex,
         val main = plan.lte.firstOrNull()?.entry()
         // Before the locks are set: closed halfway, the app still knows them as its own.
         engine.rememberMains(sim, SpeedEngine.Mains(if (plan.lte.isEmpty()) engine.mains(sim).lte else main, plan.nr.firstOrNull()?.channel))
-        val error = set(sim, m, plan, original)
+        // Without 4G rows, 4G stays as it is.
+        // A 4G row without a PCI can't be locked, but an old lock would contradict it.
+        val error = (if (main == null && plan.lte.isNotEmpty()) engine.lockLte(emptyList(), original.locks.lte.locks) else null)
+            ?: engine.setCells(sim, m, plan.state(original.state, m), main, plan.nr.firstOrNull(), original)
         val moved = if (error == null && main != null) engine.moveTo(sim, main, m, restart = true) else null
         after = engine.read(sim)?.also(engine::publish)
         if (error != null) return@run fail(error)
@@ -148,19 +151,6 @@ class CellPlanner(private val engine: SpeedEngine, private val modemLock: Mutex,
         it.sim == now.sim && it.state == now.state && it.locks.lte.locks.toSet() == now.locks.lte.locks.toSet() &&
             it.locks.nr.describe() == now.locks.nr.describe()
     } == true
-
-    private suspend fun set(sim: Int, m: ModemTraits, plan: CellPlan, now: SpeedEngine.Reading): String? {
-        val lteMain = listOfNotNull(plan.lte.firstOrNull()?.entry())
-        // Old locks first: they may be on bands this plan leaves out. Without 4G rows, 4G stays as it is.
-        if (plan.lte.isNotEmpty() && now.locks.lte.locks.isNotEmpty() && now.locks.lte.locks.toSet() != lteMain.toSet())
-            engine.lockLte(emptyList(), now.locks.lte.locks)?.let { return it }
-        engine.lockNr(null, now.locks.nr)?.let { return it }
-        engine.apply(sim, plan.state(now.state, m), m)?.let { return it }
-        if (plan.lte.isNotEmpty()) engine.lockLte(lteMain, if (now.locks.lte.locks.toSet() == lteMain.toSet()) lteMain else emptyList())?.let { return it }
-        return plan.nr.firstOrNull()?.let { engine.lockNr(it, NrCellLockState()) }
-    }
-
-    private fun PlanCell.entry() = pci?.let { LteCellLockEntry(pci = it, earfcn = channel.toInt()) }
 
     private fun fail(why: String) = _state.update { it.copy(error = why) }
 

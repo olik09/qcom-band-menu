@@ -9,6 +9,7 @@ import dev.qcom.bandmenu.network.lteBandForEarfcn
 import dev.qcom.bandmenu.network.nrBandForArfcn
 import dev.qcom.bandmenu.network.nrBandsForArfcn
 import dev.qcom.bandmenu.network.nrLockScs
+import dev.qcom.bandmenu.network.seenNrArfcns
 import dev.qcom.bandmenu.network.servingLockTargets
 import kotlin.math.roundToInt
 
@@ -23,6 +24,7 @@ import kotlin.math.roundToInt
 /** One chosen row. [pci] null = the modem gave none (an NR secondary). */
 data class PlanCell(val rat: Rat, val channel: Long, val pci: Int?, val band: Int?, val scsKhz: Int? = null) {
     fun same(o: PlanCell) = rat == o.rat && channel == o.channel && pci == o.pci
+    fun entry() = pci?.let { LteCellLockEntry(pci = it, earfcn = channel.toInt()) }
     val label: String get() = (if (rat == Rat.NR) "n" else "B") + (band ?: "?") + (pci?.let { " \u00B7 $it" } ?: "")
 }
 
@@ -82,6 +84,23 @@ private fun usedIn(s: NetworkSnapshot): List<Used> {
         val c = carriers.firstOrNull { it.channel.substringBefore(' ').toLongOrNull() == t.channel && (it.pci == null || it.pci.toString() == t.id) }
         Used(t.rat, t.channel, t.id.toIntOrNull(), t.band?.number, primary = first.add(t.rat), active = c == null || inUse(c))
     }
+}
+
+/**
+ * The primaries [readings] were on most of the time, to lock: one 4G and one 5G
+ * cell at most. Which 5G cell leads matters as much as the bands: the same
+ * three gave 112 Mbps led by n78 and a quarter of it led by n40.
+ */
+fun mainCells(readings: List<NetworkSnapshot>, nrHardware: Set<Int>): CellPlan {
+    fun most(rat: Rat, of: List<NetworkSnapshot>): PlanCell? = of
+        .mapNotNull { s -> servingLockTargets(s).firstOrNull { it.rat == rat }?.let { planCell(it, seenNrArfcns(s), nrHardware) } }
+        .filter { it.pci != null && it.channel > 0 }
+        .groupBy { it.channel to it.pci }.values.maxByOrNull { it.size }?.last()
+    val lte = most(Rat.LTE, readings.filter { it.mode == ServiceMode.LTE || it.mode == ServiceMode.NR_NSA })
+    val nr = most(Rat.NR, readings.filter { s ->
+        s.mode == ServiceMode.NR_SA || (s.mode == ServiceMode.NR_NSA && primaryLteCell(s)?.let { it.earfcn.toLong() == lte?.channel && it.pci == lte.pci } == true)
+    })
+    return CellPlan(listOfNotNull(lte), listOfNotNull(nr))
 }
 
 enum class PlanStatus {

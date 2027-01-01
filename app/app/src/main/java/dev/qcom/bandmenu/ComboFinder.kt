@@ -58,7 +58,8 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
 
     /** What [use] or [openAll] applied. [combo] null = everything open; [error] null when the modem took it. */
     data class Applied(val sim: Int, val combo: Combo?, val error: String?, /** The carriers in use afterwards. */ val now: Aggregate? = null,
-        /** Null = no main cell asked for. */ val moved: SpeedEngine.Moved? = null)
+        /** Null = no main cell asked for. */ val moved: SpeedEngine.Moved? = null,
+        /** The primaries locked with [lockTo]. */ val cells: CellPlan? = null)
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state
@@ -136,6 +137,37 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
             } } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 AppLog.e(TAG, "apply failed", e)
                 _applied.tryEmit(Applied(sim, combo, e.message ?: e.javaClass.simpleName))
+            } finally { _opening.value = false }
+        }
+    }
+
+    /**
+     * Applies what a test measured and keeps the phone on the primaries it ran
+     * on, [cells]. The bands alone leave it to the network which of them leads,
+     * and that changes within seconds. The others can only be allowed.
+     */
+    fun lockTo(sim: Int, modem: ModemTraits, target: (SimState) -> SimState, cells: CellPlan) {
+        if (job?.isActive == true || cells.isEmpty) return
+        _opening.value = true
+        job = scope.launch {
+            try { modemLock.withLock {
+                if (engine.inCall()) return@withLock _applied.emit(Applied(sim, null, null, moved = SpeedEngine.Moved(false, null, call = true)))
+                val now = engine.read(sim) ?: return@withLock _applied.emit(Applied(sim, null, "SIM $sim"))
+                val main = cells.lte.firstOrNull()?.entry()
+                val nr = cells.nr.firstOrNull()
+                // Before the locks are set: closed halfway, the app still knows them as its own.
+                engine.rememberMains(sim, SpeedEngine.Mains(main ?: engine.mains(sim).lte, nr?.channel))
+                val error = engine.setCells(sim, modem, target(now.state), main, nr, now)
+                if (error == null) engine.forget(sim)
+                val moved = main?.takeIf { error == null }?.let { engine.moveTo(sim, it, modem, restart = true) }
+                // The 5G side is set up with the connection, so one from before the lock may still be led by another cell.
+                if (error == null && nr != null) engine.reconnect(sim)
+                engine.read(sim)?.let(engine::publish)
+                AppLog.i(TAG, "SIM $sim: locked to ${cells.cells.map { "${it.label}@${it.channel}" }}: ${error ?: "4G held ${moved?.held}"}")
+                _applied.emit(Applied(sim, null, error, moved = moved, cells = cells))
+            } } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                AppLog.e(TAG, "lock failed", e)
+                _applied.tryEmit(Applied(sim, null, e.message ?: e.javaClass.simpleName))
             } finally { _opening.value = false }
         }
     }
@@ -251,7 +283,7 @@ class ComboFinder(private val engine: SpeedEngine, private val modemLock: Mutex,
         val m = engine.measure(sim, servers, megabytes, cellular, onSnapshot = { s -> primaryLteCell(s)?.let(on::add) }, onRate = { rate -> _state.update { it.copy(liveMbps = rate) } })
         val r = ComboResult(combo, listOfNotNull(m.mbps), m.aggregate, m.mode, SpeedFinder.Failure.DOWNLOAD.takeIf { m.error != null }, m.error,
             // The one it was on most of the time.
-            on = on.groupBy { it.earfcn to it.pci }.values.maxByOrNull { it.size }?.last())
+            on = on.groupBy { it.earfcn to it.pci }.values.maxByOrNull { it.size }?.last(), cells = mainCells(m.seen, modem.hardware.nr))
         AppLog.i(TAG, "${combo.label} main=${combo.main} on=${r.on}: ${m.mbps?.toInt()} Mbps, ${m.aggregate}, ${m.mode}, ${m.error}")
         return r
     }

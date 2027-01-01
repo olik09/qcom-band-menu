@@ -248,6 +248,69 @@ class FindersTest {
         assertUntouched()
     }
 
+    private fun speedRun(f: SpeedFinder) {
+        f.start(SpeedFinder.Request(1, traits, bands, "", 100)); time.run()
+        assertEquals(SpeedFinder.Stage.DONE, f.state.value.stage)
+    }
+
+    /** As on a OnePlus 15: the result was led by n78, and seconds after choosing it n40 led. */
+    @Test
+    fun aChosenResultIsLockedToTheCellsItRanOn() {
+        val f = SpeedFinder(engine, lock, scope)
+        speedRun(f)
+        val r = f.state.value.results.first { it.preset == AggregationPreset.LTE_NR }
+        assertEquals(listOf(28 to 256), r.cells.lte.map { it.band to it.pci })
+        assertEquals(listOf(462270L to 700), r.cells.nr.map { it.channel to it.pci })
+        assertTrue("nothing is locked by testing", modem.lteLock.isEmpty() && modem.nrLock == null)
+        assertUntouched()
+
+        val target = presetState(r.preset!!, f.state.value.original!!, bands, true)
+        val said = mutableListOf<ComboFinder.Applied>()
+        scope.launch { combos.applied.collect { said += it } }
+        combos.lockTo(1, traits, { target }, r.cells); time.run()
+        assertEquals(listOf(LteCellLockEntry(256, 9260)), modem.lteLock)
+        assertEquals(listOf(462270, 700, 30), modem.nrLock!!.take(3))
+        assertEquals(target.lteBands, modem.state.lteBands)
+        assertEquals(r.cells, said.single().cells)
+        assertTrue(said.single().moved!!.held)
+        assertFalse(combos.opening.value)
+
+        // Another test isn't held to those cells, and they come back after it.
+        val locks = modem.lteLock to modem.nrLock
+        speedRun(f)
+        val again = f.state.value.results
+        assertTrue("${again.map { it.failure }}", again.any { it.preset == AggregationPreset.LTE_MID && it.failure == null })
+        assertEquals(locks, modem.lteLock to modem.nrLock)
+
+        // Other bands release them.
+        scope.launch { engine.dropMain(1) }; time.run()
+        assertTrue(modem.lteLock.isEmpty() && modem.nrLock == null)
+    }
+
+    @Test
+    fun aLockSetByHandStaysOnDuringASpeedTest() {
+        modem.lteLock = listOf(LteCellLockEntry(394, 1450))
+        val f = SpeedFinder(engine, lock, scope)
+        f.start(SpeedFinder.Request(1, traits, bands, "", 100))
+        time.run { assertEquals(listOf(LteCellLockEntry(394, 1450)), modem.lteLock); false }
+    }
+
+    @Test
+    fun aCombinationCanBeLockedToItsCells() {
+        scan()
+        combos.test(1, traits, listOf(Combo(setOf(3), setOf(78))), 30); time.run()
+        val r = state.results.single()
+        combos.lockTo(1, traits, { comboState(r.combo, it, true) }, r.cells); time.run()
+        assertEquals(setOf(3), modem.state.lteBands)
+        assertEquals(r.cells.lte.single().entry(), modem.lteLock.single())
+        assertEquals(855, modem.nrLock!![1])
+
+        engine.calling = true
+        modem.log.clear()
+        combos.lockTo(1, traits, { it }, r.cells); time.run()
+        assertTrue(modem.log.none { "lock" in it && "set" in it })
+    }
+
     /** Random runs with random stops, refused commands, lost connections and kills: the user's settings and locks always come back. */
     @Test
     fun whateverHappensTheSettingsComeBack() {
