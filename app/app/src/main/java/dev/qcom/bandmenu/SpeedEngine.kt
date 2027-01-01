@@ -1,6 +1,7 @@
 package dev.qcom.bandmenu
 
 import android.content.Context
+import android.content.IntentFilter
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
@@ -71,6 +72,7 @@ open class SpeedEngine(
 
     class Measured(val mbps: Double?, val aggregate: Aggregate?, val mode: ServiceMode?, val error: String?)
 
+    private val appContext = context.applicationContext
     private fun elapsedMs(t0: Long) = (nanos() - t0) / 1_000_000
 
     private val cm = context.getSystemService(ConnectivityManager::class.java)
@@ -103,15 +105,32 @@ open class SpeedEngine(
     /** A phone call is on, which most changes here would cut off. */
     open fun inCall(): Boolean = runCatching { audio.mode == AudioManager.MODE_IN_CALL }.getOrDefault(false)
 
+    /** The phone shares its connection: a hotspot, USB or Bluetooth. */
+    private fun sharing(): Boolean = runCatching {
+        appContext.registerReceiver(null, IntentFilter("android.net.conn.TETHER_STATE_CHANGED"))?.getStringArrayListExtra("tetherArray")?.isNotEmpty()
+    }.getOrNull() ?: false
+
     /**
-     * Flight mode on and off: the modem starts over and reads its locks before
-     * it picks a cell. One command, so that the radio comes back even if the
-     * app is closed in between. False if flight mode is on anyway, or stays on.
+     * The modem starts over and reads its locks before it picks a cell. Only
+     * the mobile radio goes off ([RadioHelper]); flight mode would also end a
+     * hotspot, so it is just the second choice, and [sparingHotspot] none at
+     * all while the connection is shared. False if nothing was restarted.
      */
-    protected open suspend fun restartRadio(): Boolean = withContext(io) {
+    protected open suspend fun restartRadio(sparingHotspot: Boolean): Boolean = withContext(io) {
         fun flight() = Shell.cmd("cmd connectivity airplane-mode").exec().out.joinToString("").trim()
         if (flight() != "disabled") return@withContext false
         AppLog.i(TAG, "restarting the radio")
+        fun helper(what: String) = Shell.cmd("CLASSPATH='${appContext.applicationInfo.sourceDir.replace("'", "'\\''")}' /system/bin/app_process /system/bin ${RadioHelper::class.java.name} $what")
+            .exec().let { it.out + it.err }.map { it.trim() }
+        val said = helper("restart")
+        if (RadioHelper.OK in said) return@withContext true
+        AppLog.w(TAG, "radio restart: ${said.lastOrNull { it.isNotEmpty() } ?: "no answer"}")
+        // Ended halfway, or the radio didn't come back: it is not left off.
+        if (said.none { it.startsWith(RadioHelper.ERR_PREFIX) } || said.any { "still off" in it }) helper("on")
+        if (sparingHotspot && sharing()) {
+            AppLog.w(TAG, "no flight mode, the connection is shared")
+            return@withContext false
+        }
         Shell.cmd("cmd connectivity airplane-mode enable; sleep 4; cmd connectivity airplane-mode disable").exec()
         repeat(3) {
             if (flight() == "disabled") return@withContext true
@@ -513,7 +532,8 @@ open class SpeedEngine(
         if (back(patienceMs)) return true
         if (!simReady(sim) || inCall()) return false
         AppLog.i(TAG, "SIM $sim: no signal")
-        return restartRadio() && back(45_000)
+        // Without signal there is nothing to share.
+        return restartRadio(sparingHotspot = false) && back(45_000)
     }
 
     /** What [moveTo] came to: whether the phone is on the cell, and the one it is on. [call] = not tried, because of a call. */
@@ -558,7 +578,7 @@ open class SpeedEngine(
         if (there(if (restart) 2_000 else 3_000)) return Moved(true, on)
         if (inCall()) return Moved(false, on, call = true)
         if (restart) {
-            if (restartRadio() && there(25_000, settledMs = 5_000)) return Moved(true, on)
+            if (restartRadio(sparingHotspot = true) && there(25_000, settledMs = 5_000)) return Moved(true, on)
             if (settled) {
                 AppLog.w(TAG, "SIM $sim: locked to $want but settled on $on")
                 return Moved(false, on)

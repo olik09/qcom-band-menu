@@ -136,9 +136,10 @@ Each cell is ticked off as soon as it is seen, and the check ends once all are i
 **Undo** goes back to the settings from before.
 
 Some modems read a 4G cell lock only when the radio starts, so if the phone doesn't
-move to the locked cell, the app turns flight mode on for a few seconds. The network
-can still move the phone away. The app then says which cell it is on, and whether that
-cell is stronger on the same channel: two cells on one channel disturb each other, so
+move to the locked cell, the app turns the mobile radio off and on again. Wi-Fi and
+a hotspot stay on, though without internet for those seconds; flight mode is used only if
+that isn't possible and no hotspot is running. The network can still move the phone away.
+The app then says which cell it is on, and whether that cell is stronger on the same channel: two cells on one channel disturb each other, so
 locking to the weaker one is often slow or doesn't hold.
 
 **Save as profile** keeps the chosen cells and their roles under a name. Tap a saved
@@ -191,8 +192,8 @@ on that SIM (bands, RATs, NR mode, LTE, NR and EARFCN cell locks, operator), mak
 phone search again, and shows a notification. **Time before unlocking** changes the 5
 minutes to anything from 1 to 180.
 
-If there is still no signal then, or after you remove the locks yourself, the app turns
-flight mode on for a few seconds, because a modem that has lost the signal for a while
+If there is still no signal then, or after you remove the locks yourself, the app restarts
+the mobile radio, because a modem that has lost the signal for a while
 searches only now and then.
 
 <img height="600" alt="Time before unlocking" src="screenshots/unlock-time.png" />

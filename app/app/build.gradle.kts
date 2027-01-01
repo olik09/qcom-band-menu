@@ -11,8 +11,8 @@ android {
         applicationId = "dev.qcom.bandmenu"
         minSdk = 29
         targetSdk = 37
-        versionCode = 73
-        versionName = "7.1.0-fork.4"
+        versionCode = 74
+        versionName = "7.1.0-fork.5"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }

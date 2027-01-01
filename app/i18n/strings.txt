@@ -2491,7 +2491,7 @@ en = Both SIMs: all bands on, every lock off
 en = Restoring and searching for signal…
 
 [stock.confirm]
-en = This turns on every band and network type, sets NR mode to SA/NSA and usage to voice-centric, and removes all cell, frequency and operator locks on both SIMs. Mobile data drops briefly, and the modem may restart. If there is no signal afterwards, flight mode turns on for a few seconds to search again.
+en = This turns on every band and network type, sets NR mode to SA/NSA and usage to voice-centric, and removes all cell, frequency and operator locks on both SIMs. Mobile data drops briefly, and the modem may restart. If there is no signal afterwards, the mobile radio restarts to search again.
 
 [stock.button]
 en = Restore
@@ -2657,7 +2657,7 @@ en = none chosen, 5G will be off
 en = Primaries are locked. Secondaries are allowed, but the network decides which it adds and in what order.
 
 [plan.applying]
-en = Applying and moving to the primary cell. If needed, flight mode turns on for a few seconds…
+en = Applying and moving to the primary cell. If needed, the mobile radio restarts, which takes a few seconds…
 
 [plan.checking]
 en = Applied. Checking with a short download…

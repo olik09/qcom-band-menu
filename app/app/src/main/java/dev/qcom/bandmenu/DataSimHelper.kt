@@ -69,7 +69,7 @@ object DataSimHelper {
         return subId
     }
 
-    private fun getISubService(): Any {
+    internal fun getISubService(): Any {
         val smClass = Class.forName("android.os.ServiceManager")
         val getService = smClass.getMethod("getService", String::class.java)
         val binder = getService.invoke(null, "isub") as? IBinder
@@ -122,7 +122,7 @@ object DataSimHelper {
         return info?.subscriptionId?.takeIf { it >= 0 }
     }
 
-    private fun slotIndexOf(iSub: Any, subId: Int): Int {
+    internal fun slotIndexOf(iSub: Any, subId: Int): Int {
         runCatching {
             val slot = iSub.javaClass.getMethod("getSlotIndex", Int::class.javaPrimitiveType)
                 .invoke(iSub, subId) as? Int
@@ -146,7 +146,7 @@ object DataSimHelper {
         }
     }
 
-    private fun runSettings(vararg args: String): String? {
+    internal fun runSettings(vararg args: String): String? {
         return runCatching {
             val proc = ProcessBuilder(listOf("/system/bin/settings", *args))
                 .redirectErrorStream(false)
@@ -157,7 +157,7 @@ object DataSimHelper {
         }.getOrNull()
     }
 
-    private fun unwrap(t: Throwable): Throwable {
+    internal fun unwrap(t: Throwable): Throwable {
         var cur = t
         while (cur is InvocationTargetException && cur.targetException != null) {
             cur = cur.targetException

@@ -347,7 +347,7 @@
     <string name="stock_title">Restore everything to stock</string>
     <string name="stock_summary">Both SIMs: all bands on, every lock off</string>
     <string name="stock_running">Restoring and searching for signal…</string>
-    <string name="stock_confirm">This turns on every band and network type, sets NR mode to SA/NSA and usage to voice-centric, and removes all cell, frequency and operator locks on both SIMs. Mobile data drops briefly, and the modem may restart. If there is no signal afterwards, flight mode turns on for a few seconds to search again.</string>
+    <string name="stock_confirm">This turns on every band and network type, sets NR mode to SA/NSA and usage to voice-centric, and removes all cell, frequency and operator locks on both SIMs. Mobile data drops briefly, and the modem may restart. If there is no signal afterwards, the mobile radio restarts to search again.</string>
     <string name="stock_button">Restore</string>
     <string name="stock_done">Everything is back to stock</string>
     <string name="stock_partial">Restored, but the modem kept: %1$s</string>
@@ -401,7 +401,7 @@
     <string name="plan_no_4g">none chosen, 4G bands stay as they are</string>
     <string name="plan_no_5g">none chosen, 5G will be off</string>
     <string name="plan_limits">Primaries are locked. Secondaries are allowed, but the network decides which it adds and in what order.</string>
-    <string name="plan_applying">Applying and moving to the primary cell. If needed, flight mode turns on for a few seconds…</string>
+    <string name="plan_applying">Applying and moving to the primary cell. If needed, the mobile radio restarts, which takes a few seconds…</string>
     <string name="plan_checking">Applied. Checking with a short download…</string>
     <string name="plan_skip">Stop checking, keep the cells</string>
     <string name="plan_skipped">Applied. You stopped the check before it was done.</string>
